@@ -1,8 +1,8 @@
-# The animation at the top of the README, with slightly different timing of the captions: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z
-# over x, then the knot itself. Its 24 strands become small knots, then the rings of a tunnel, and then the name WgpuMakie.
+# The animation at the top of the README: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the
+# knot itself. Its 24 strands become small knots, then the rings of a tunnel, and then the name WgpuMakie.
 #
 # The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. `play!` moves the samples and the
-# caption with shaders, one of them written in Julia. Julia computes the 144,000 markers of the strands again for each frame, so start it
+# captions with shaders, one of them written in Julia, each in its own time. Julia computes the 144,000 markers of the strands again for each frame, so start it
 # with `--threads=auto`.
 using WgpuMakie, WebGPU, Random
 using WgpuMakie: Shader, Shaders, Transition, play!
@@ -449,9 +449,12 @@ end
 # Play the change to the next plot in the time of move `n`.
 function next_plot!(change!, n; arc = 0.0f0)
     moving = Transition(elements = on_arcs, parameters = (; arc, count = Float32(length(cloud) ÷ 3)))
-    shader = Shader(Makie.Text => Shaders.Fade, caption => Shaders.Melt, dots => moving)
+    shader = Shader(Makie.Text => Shaders.Fade, dots => moving)
     return play!(change!, fig, shader; duration = MOVES[n][2], ease)
 end
+
+# The caption changes while the plots move on.
+next_caption!(text, shader, duration) = play!(() -> caption.text = text, fig, Shader(caption => shader); duration)
 
 function gather_on_curves!()
     show_axis!(ax; signals = true)
@@ -468,7 +471,6 @@ function plot_z_over_x!()
     show_axis!(ax; signals = false)
     dots[1] = [p.finish for p in cloud]
     foreach(label -> label.visible = false, labels)
-    caption.text = "and animate each plot into the next."
     return
 end
 function gather_on_line!()
@@ -526,7 +528,9 @@ frame_at(seconds) = round(Int, FPS * seconds)
 starts = [sum(sum, MOVES[1:(n - 1)]; init = 0.0) + MOVES[n][1] for n in eachindex(MOVES)]
 
 record(fig, "trefoil.mp4", 0:(frame_at(SECONDS) - 1); framerate = FPS, px_per_unit = 2) do frame
-    frame == frame_at(0.2) && play!(() -> caption.text = "Plot millions of points in Julia,", fig, Shader(caption => Shaders.Write); duration = 0.9)
+    frame == frame_at(0.2) && next_caption!("Plot millions of points in Julia,", Shaders.Write, 0.9)
+    frame == frame_at(2.6) && next_caption!("and animate each plot into the next.", Shaders.Melt, 0.9)
+    frame == frame_at(6.4) && next_caption!("", Shaders.Melt, 0.8)
     frame == frame_at(starts[1]) && next_plot!(spread_samples!, 1)
     frame == frame_at(starts[2]) && next_plot!(plot_z_over_x!, 2; arc = 1.0f0)
     frame == frame_at(starts[3]) && next_plot!(gather_on_line!, 3)
@@ -540,5 +544,4 @@ record(fig, "trefoil.mp4", 0:(frame_at(SECONDS) - 1); framerate = FPS, px_per_un
     share(n) = (frame - frame_at(starts[n])) / (FPS * MOVES[n][2])
     0 <= share(4) < 1 && fly!(share(4))
     share(5) >= 0 && unwind!(share(5))
-    caption.alpha = 1 - smooth(6.4, 7.2, frame / FPS)
 end

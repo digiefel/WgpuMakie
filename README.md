@@ -10,7 +10,7 @@
     <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot, and its strands become a tunnel that ends in the name WgpuMakie" width="760">
   </picture>
 </p>
-<p align="center"><sub><a href="examples/10_trefoil.jl"><code>examples/10_trefoil.jl</code></a> draws this animation, with slightly different timing of the captions. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+<p align="center"><sub><a href="examples/10_trefoil.jl"><code>examples/10_trefoil.jl</code></a> draws this animation. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
