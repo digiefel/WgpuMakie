@@ -328,6 +328,15 @@ fn keep_edges(out: ptr<function, Painted>, edges: f32) {
   let code = u32(round(edges * 255));
   if (code != 120 && code != 241) { (*out).color.a = edges; }
 }
+// A rectangle is two triangles, which follow each other in `faces`. This is the corner of `own`, the one across the side that it shares with `other`, or 3.
+//
+//     0───3      The triangle 0 1 2 shares the side from 0 to 2 with the triangle 0 2 3, so the corner is 1.
+//     │ ╲ │
+//     1───2
+fn across_shared_side(own: vec3u, other: vec3u) -> u32 {
+  let shared = vec3<bool>(any(other == vec3u(own.x)), any(other == vec3u(own.y)), any(other == vec3u(own.z)));
+  return select(3u, select(select(2u, 1u, !shared.y), 0u, !shared.x), u32(shared.x) + u32(shared.y) + u32(shared.z) == 2);
+}
 fn add_edges(out: ptr<function, Painted>, near: vec3f) {
   let near_x = dpdx(near);
   let near_y = dpdy(near);
