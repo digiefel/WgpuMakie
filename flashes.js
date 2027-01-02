@@ -16,6 +16,10 @@
     submit.call(this, x)
     if (!texture) return
     const t = texture; texture = undefined
+    // The viewer can submit several times for one frame. Read when it has drawn all of it, or this measures an older image that the browser uses again.
+    queueMicrotask(() => read(this, t))
+  }
+  function read(queue, t) {
     if (!frames) { steps = 0; return }
     if (pipelineOf !== device) {
       pipelineOf = device
@@ -37,7 +41,7 @@
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: t.createView() }, { binding: 1, resource: { buffer: sums } }] }))
     run.call(pass, wide, high); pass.end(); encoder.copyBufferToBuffer(sums, 0, answer, 0, size)
-    submit.call(this, [encoder.finish()])
+    submit.call(queue, [encoder.finish()])
     const own = { at: performance.now(), steps, wide, high, pixels: t.width * t.height }, list = frames
     steps = 0; list.push(own)
     answer.mapAsync(GPUMapMode.READ).then(() => { own.tiles = new Float32Array(answer.getMappedRange().slice(0)); answer.destroy(); sums.destroy(); own.mean = own.tiles.reduce((a, b) => a + b, 0) / own.pixels * 255 })
