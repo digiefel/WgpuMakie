@@ -249,11 +249,35 @@ fn edges_across(t: f32, t_x: f32, t_y: f32, is_line: bool) -> f32 {
 // takes the side for which this is most. An edge a little more than 1 pixel away counts too: the graphics card rounds the corners of a marker, so the pixel beyond may
 // be empty although the edge lies past its center.
 fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1.1)); }
+// The part of a shape that belongs to this pixel in one direction, if its edges lie this far before and after the center: half a pixel each way, or up to the edge if
+// no other pixel of the shape follows.
+fn own_part(away: vec2f) -> f32 { let parts = select(vec2f(0.5), away, away < vec2f(1)); return parts.x + parts.y; }
+// Make the shape in this pixel `share` times as thick, by moving the edges that end at this pixel.
+fn thicker(away: vec2f, share: f32) -> vec2f {
+  let ends = away < vec2f(1);
+  let more = (share - 1) * own_part(away);
+  if (all(ends)) {
+    // Move the edges by the same share, but none farther than this pixel can say.
+    var next = away * (1 + more / max(away.x + away.y, 1e-6));
+    let over = max(next - 0.99, vec2f(0));
+    return min(next - over + over.yx, vec2f(0.99));
+  }
+  return select(away, clamp(away + more, vec2f(0), vec2f(1.05)), ends);
+}
 // The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
 fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
   let share = shares_beyond(vec3f((1 - abs(t)) / sizes, 0));
-  return select(edges_across(t.y, t_x.y, t_y.y, false), edges_across(t.x, t_x.x, t_y.x, false), share.x > share.y);
+  let is_x = share.x > share.y;
+  let along = select(t.y, t.x, is_x);
+  let by_x = select(t_x.y, t_x.x, is_x);
+  let by_y = select(t_y.y, t_y.x, is_x);
+  let is_flat = abs(by_y) >= abs(by_x);
+  let by = select(by_x, by_y, is_flat);
+  let across = vec2f(1 + along, 1 - along) / max(abs(by), 1e-6);
+  let beside = select(vec2f(1 + t.x, 1 - t.x) / sizes.x, vec2f(1 + t.y, 1 - t.y) / sizes.y, is_x);
+  let moved = thicker(max(across, vec2f(0)), own_part(max(beside, vec2f(0))));
+  return packed_edges(is_flat, select(moved.y, moved.x, by > 0), select(moved.x, moved.y, by > 0));
 }
 // The same for a triangle, where `near` says how near the pixel is to each corner, from 0 at the side across to 1. 
 fn edges_of_triangle(near: vec3f, near_x: vec3f, near_y: vec3f) -> f32 {
