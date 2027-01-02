@@ -26,7 +26,7 @@ export async function compileCalmly(viewer, calm, ...figures) {
   for (let k = 0; k < figures.length; k++) { await calm(); await viewer.compile(...figures.slice(Math.max(0, k - 1), k + 1)) }
 }
 /** Download a figure and its files, so that the viewer finds them in the browser's cache. */
-async function download(address) {
+export async function download(address) {
   const page = await (await fetch(address)).text()
   await Promise.all([...page.matchAll(/"file":"([^"]+)"/g)].map(async ([, file]) => (await fetch(new URL(file, new URL(address, document.baseURI)), { cache: 'force-cache' })).arrayBuffer()))
 }

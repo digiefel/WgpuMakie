@@ -44,7 +44,9 @@ function fit() {
 }
 function run(now) {
   frame = 0
-  const next = plays ? Math.min(time + between((now - before) / 1000, 0, 0.1), LENGTH - 1e-3) : time, isReady = screen.isReady(slideAt(next))
+  let next = plays ? Math.min(time + between((now - before) / 1000, 0, 0.1), LENGTH - 1e-3) : time
+  if (!screen.canMove(time, next)) next = time
+  const isReady = screen.isReady(slideAt(next))
   before = now
   // The time stands still until the slide has loaded, and then `wake` goes on.
   stage.classList.toggle('ready', isReady)
@@ -110,7 +112,7 @@ if (canDraw) {
   fit()
   screen = await openFilm(FOLDER, canvas)
   if (!still) play(true)
-  await screen.loadFrom(slideAt(time), wake)
+  await screen.loadFrom(slideAt(time), () => !plays || !stage.classList.contains('ready') || screen.rests(time), wake)
 } else {
   stage.innerHTML = `<img class="still" src="${await pictureOf(pageOf(slides[slideAt(time)]))}" alt="" style="object-fit:contain">`
   $('.loading').textContent = ''
