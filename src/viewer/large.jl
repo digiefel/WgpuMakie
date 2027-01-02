@@ -323,8 +323,11 @@ function are_tiles(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
     return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
 end
+# Whether a pixel that the plot draws shows nothing of what lies behind it. With `aaa`, it does at the edges of markers and of lines in space, so they are drawn in the
+# order of their distance, as if something showed through all of their pixels. A line in a plane keeps its faster way: see `is_soft`.
+covers(plot::At{Plot}) = plot.opaque && !(plot.blends_edges && (KINDS[plot.kind].pieces == EACH_POINT && plot.shows_edges || KINDS[plot.kind].pieces == EACH_SEGMENT && !plot.is_level))
 function can_hide(core::At{Core}, plot::At{Plot})
-    plot.opaque && !plot.overdraw && !plot.transparency || return false
+    covers(plot) && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
@@ -978,7 +981,7 @@ end
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && (count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) || plot.selection.was_thinned) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+    (KINDS[plot.kind].pieces == EACH_SEGMENT || !covers(plot))
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.

@@ -385,7 +385,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     if kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & WRITTEN == 0 && !is_picture
-        if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
+        if covers(plot) && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
             can_solid_values = kind.pieces != EACH_SEGMENT || features & VALUES == 0 ||
                 (plot.values[LOWCLIP_AT + 4] > 0 && plot.values[HIGHCLIP_AT + 4] > 0)
             if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind) && can_solid_values
@@ -551,16 +551,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind, is_dense_line(plot) ? dense_line_features(core, plot) : features_of(core, plot))))
-    if kind.roles.hard_edges > 0
-        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. A line finds its share once
-        ## for the whole pixel: an opaque one gives that many samples its color, and one that something shows through mixes its color.
-<<<<<<< HEAD
-        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.blends_edges)
-=======
-        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.saves_edges)
->>>>>>> claude/faster-msaa
-        set_value!(plot, kind.roles.hard_edges, 1, Float32(is_hard))
-    end
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.blends_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -1172,7 +1163,7 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
         plot.exists && plot.visible || continue
         ## Text and other plots that something shows through have soft edges already.
-        smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_FACE, EACH_PLACE)
+        smooths |= plot.fxaa || plot.saves_edges && covers(plot) && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_FACE, EACH_PLACE)
         plot.msaa && (samples = 4)
     end
     ## Four colors in each pixel are smooth edges already.

@@ -75,7 +75,7 @@ function find_see_through!(core::At{Core}, figure::At{Figure}, group::Group, plo
             is_in(group, scene, plot) || continue
             depth = flat_depth(scene, plot)
             are_flat &= depth >= 0 || !is_drawn(core, scene, plot)
-            if !is_drawn(core, scene, plot) || plot.opaque && !plot.transparency || sums(plot) || KINDS[plot.kind].pieces == EACH_STRING
+            if !is_drawn(core, scene, plot) || covers(plot) && !plot.transparency || sums(plot) || KINDS[plot.kind].pieces == EACH_STRING
                 leave_order!(plot)
                 continue
             end
