@@ -14,7 +14,7 @@
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
-- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–97 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~58–97 kB gzipped renderer), or connect a browser to a running Julia process.
 - **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
 
 ## Install
@@ -245,7 +245,7 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 97 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
+`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 58 kB for lines and text, up to 97 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
 
 Your webpage can draw both figures onto a single canvas:
 
@@ -345,9 +345,9 @@ In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS u
 If your web application keeps a Julia process running, a browser can act as a full interactive WgpuMakie screen where Makie updates axis ticks, layouts, and reactive `Observable`s in real time:
 
 - On the Julia side, create a screen with `screen = WgpuMakie.Screen(send; screen_config...)` and call `display(screen, fig)` (and `display(screen, next_fig)` to update or transition to another figure). Pass incoming client bytes to `WgpuMakie.receive!(screen, bytes)`, acknowledge applied messages with `WgpuMakie.confirm!(screen, count)`, and call `close(screen)` to stop updates.
-- On the browser side, import `openViewer` from `page.js` inside `WgpuMakie.web_viewer_folder()`.
+- On the browser side, import `openViewer` from `window.js` inside `WgpuMakie.web_viewer_folder()`.
 
-See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
+See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/window.js`](web/window.js) for the full contract.
 
 ## Desktop window controls
 

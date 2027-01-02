@@ -4,7 +4,7 @@
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
 const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, keep = { srcFactor: 'zero', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
-// `TAKES_TURNS`, `ONE_FRAME` and `ONE_PASS` of `commands.jl`. A texture with `ONE_PASS` takes memory here, because Safari 27 loses the graphics card with textures that don't.
+// `TAKES_TURNS`, `ONE_FRAME` and `ONE_PASS` of `commands.jl`.
 const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000, ONE_PASS = 0x20000
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }, { color: over, alpha: empty }, { color: over, alpha: keep }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
@@ -90,11 +90,14 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.context.configure({ device, format: this.format })
+    this.configure()
   }
 
-  // Draw an empty frame.
+  configure(alphaMode = 'opaque') { this.context.configure({ device: this.device, format: this.format, alphaMode }) }
+
+  // Draw an empty frame, through which the webpage shows, until `configure` ends that.
   clear() {
+    this.configure('premultiplied')
     const encoder = this.device.createCommandEncoder()
     encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
     this.device.queue.submit([encoder.finish()])
@@ -176,7 +179,7 @@ export class Host {
     for (const { texture } of this.textures.values()) letGo(texture)
   }
 
-  // The graphics card works on a frame while the page sends the next one, which must not write where the card still reads. So each buffer that changes
+  // The graphics card works on a frame while the webpage sends the next one, which must not write where the card still reads. So each buffer that changes
   // often exists twice, and each group that reads one too, and the frames take turns: see "Two copies" in `host.jl`. `newest` has the copy with the newest values of
   // each such buffer that differ in the other copy.
   buffer(id) { const copies = this.buffers.get(id); return copies[this.turn % copies.length] }
@@ -203,7 +206,7 @@ export class Host {
 
   /**
    * The list of commands for the graphics card, which begins with the first one. Many runs have none, because they only write values. Safari takes the graphics card
-   * away from a page after 1000 lists that were never handed in.
+   * away from a webpage after 1000 lists that were never handed in.
    */
   get encoder() { return this.list ??= this.device.createCommandEncoder() }
   view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }

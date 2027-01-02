@@ -14,7 +14,7 @@
 //
 // The viewer draws only when your JavaScript calls `draw`. If the shaders for this frame are not ready, or the graphics card is still busy with the last two
 // frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
-// up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and `core.wasm` into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 import { controlScenes } from './control.js'
 
@@ -24,9 +24,9 @@ import { controlScenes } from './control.js'
  * @param {HTMLCanvasElement} canvas
  */
 export async function open(canvas) {
-  // `web_viewer.jl` writes the constants: the core of the viewer, its parts, and the functions of Makie if a figure needs them.
+  // `web_viewer.jl` writes the constants: the core of the viewer and its parts.
   load(await unpack(CORE))
-  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE), { env: Math })).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
+  const core = await openFigure(canvas, { parts: PART_BITS }), camera = cameraOf(core.functions)
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
   const places = new Map(), ended = new AbortController()
@@ -39,7 +39,7 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const { files, messages, arrays, parts, ...figure } = await readPage(source), state = ++count
+      const { files, messages, arrays, parts, ...figure } = await readWebpage(source), state = ++count
       needs(parts)
       const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
       const missing = files.filter(file => !isThere(file))
@@ -91,7 +91,7 @@ export async function open(canvas) {
      * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse, fingers and keys. `control.js` has a table of what does what. `later` has to draw
      * the figure. The viewer calls it after each change, which can be often before the next frame.
      *
-     * One finger that moves up or down still scrolls the webpage. After a start to the side, it moves the scene in all directions.
+     * One finger on the figure moves the scene in all directions, and beside the figure it scrolls the webpage. So on a phone, leave some space beside a figure.
      *
      * The movements call `rotate`, `translate` and `zoom` of the scene, so a function of your own in their place changes what they do. With this one, the scene never zooms out:
      *
@@ -102,7 +102,7 @@ export async function open(canvas) {
      * @param {() => void} later
      */
     control(figure, later) {
-      if (MAKIE) controlScenes(figure, canvas, ended.signal, later)
+      if (PARTS.includes('camera_numbers')) controlScenes(figure, canvas, ended.signal, later)
     },
     /** Give all memory back. */
     close() { ended.abort(); core.close() },
@@ -362,6 +362,7 @@ const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [n
 
 // Makie's functions for a camera. They read and write the numbers in their memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
+  // The core also asks for new memory when it needs some, so this page of 65536 bytes stays free for the camera.
   const place = makie.memory.grow(1) * 65536
   return (name, camera, given) => {
     const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
@@ -376,10 +377,10 @@ const get = async (url, settings) => { const answer = await fetch(url, settings)
 
 // An HTML file of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
 // in files of their own, and `files` has the number and the address of each, and how many bytes an entry has.
-async function readPage(source) {
-  const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
-  const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
-  const structure = page.getElementById('structure'), description = page.getElementById('description')
+async function readWebpage(source) {
+  const isDocument = source instanceof Document, url = isDocument ? source.baseURI : new URL(source, document.baseURI)
+  const webpage = isDocument ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
+  const structure = webpage.getElementById('structure'), description = webpage.getElementById('description')
   if (!structure || !description) fail(`${url} is not a figure that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, { file, width }]) => [Number(number), new URL(file, url).href, width]) }

@@ -1,4 +1,4 @@
-// Open the web pages of `saved.jl` as a reader does, straight from the disk, and compare them with the pictures that Julia saved. The processor
+// Open the webpages of `saved.jl` as a reader does, straight from the disk, and compare them with the pictures that Julia saved. The processor
 // draws, so it needs no graphics card. Playwright has to be installed.
 //
 //     node test/web/saved.mjs <folder of saved.jl>
@@ -57,21 +57,27 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const { page, errors, settle } = await open('space', 600, 300, { hasTouch: true })
   await matches('the webpage shows scenes in space', await page.screenshot(), 'space')
   const touch = await page.context().newCDPSession(page), finger = (type, ...at) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] })
-  await finger('touchStart', 450, 100)
-  for (const y of [110, 130, 160]) await finger('touchMove', 450, y)
-  await finger('touchEnd')
-  await settle()
-  await matches('a finger that moves down leaves the scene to scroll the webpage', await page.screenshot(), 'space')
   await page.mouse.move(100, 100)
   await page.mouse.down()
   await page.mouse.move(200, 140, { steps: 5 })
   await page.mouse.up()
   await finger('touchStart', 400, 100)
-  for (const share of [0.3, 0.6, 1]) await finger('touchMove', 400 + 100 * share, 100 + 40 * share)
+  // It moves down first, which must not scroll the webpage.
+  for (const [x, y] of [[400, 120], [400, 140], [500, 140]]) await finger('touchMove', x, y)
   await finger('touchEnd')
   await settle()
   await matches('the mouse and a finger turn a scene each, as in Makie', await page.screenshot(), 'space-turned')
   check('no errors', !errors.length, ...errors)
+}
+// A browser can show the canvas of a figure that comes into sight before the figure is drawn. Here the figure is told that it is out of sight, although it shows.
+{
+  const context = await browser.newContext()
+  await context.addInitScript(() => { globalThis.IntersectionObserver = class { constructor(tell) { this.observe = () => tell([{ isIntersecting: false }]) } } })
+  const { page } = await open('flat', 400, 300, { using: context })
+  await page.waitForFunction(() => document.querySelector('canvas').width === 1)
+  const shown = await page.screenshot()
+  await page.evaluate(() => document.querySelector('canvas').remove())
+  check('the webpage shows through a figure that is not drawn', await difference(shown, await page.screenshot()) === 0)
 }
 // The user moves and zooms the scene at the point `x`, `y` of the webpage.
 for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60, 230]]) {
@@ -342,7 +348,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     Object.assign(GPUDevice.prototype, { createCommandEncoder: create }); GPUQueue.prototype.submit = submit
     return [begun, handedIn]
   })
-  // Safari takes the graphics card away from a page after 1000 lists that it never got.
+  // Safari takes the graphics card away from a webpage after 1000 lists that it never got.
   check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
   // What a viewer of its own has on the graphics card. A texture or a buffer without `destroy` stays there until the browser collects its garbage.
   const memory = await page.evaluate(async () => {

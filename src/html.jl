@@ -34,13 +34,13 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
         rectangles = [add_rectangle!(part) for part in all_scenes(scene) if Makie.cameracontrols(part) isa Makie.Camera2D]
         messages = copy(describe!(description, scene; figure))
         file, folder = file_of(io), screen.config.folder
-        page = dirname(file)
-        isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
-        arrays, files = save_arrays(description, page, folder)
+        html_folder = dirname(file)
+        isnothing(folder) || (folder = mkpath(joinpath(html_folder, folder)))
+        arrays, files = save_arrays(description, html_folder, folder)
         viewer, parts = save_viewer(file, folder, parts_of(description, messages, scene, figure; can_change = !isnothing(folder)))
         contents = object(; size = size(scene), files, parts, free_array = new_number!(description, :array), structure(description, scene, figure)...)
         foreach(Makie.free, rectangles)
-        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
+        write_html(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), html_folder, folder), structure = json(contents),
             description = with_arrays(messages, arrays), viewer)
     end
     forget!(description)
@@ -66,9 +66,9 @@ function file_of(io::IOStream)
     path = match(r"^<file (.*)>$"s, io.name)
     return isnothing(path) ? joinpath(pwd(), "figure.html") : abspath(path[1])
 end
-address(file, page) = replace(relpath(file, page), '\\' => '/')
+address(file, html_folder) = replace(relpath(file, html_folder), '\\' => '/')
 
-function write_page(io::IO; size, title, color, picture, structure, description, viewer)
+function write_html(io::IO; size, title, color, picture, structure, description, viewer)
     width, height = size
     title = escape_html(title)
     script = read(joinpath(pkgdir(@__MODULE__), "web", "saved.js"), String)
@@ -103,21 +103,21 @@ compressed(bytes) = base64encode(transcode(GzipCompressor, bytes))
 const LARGE_ARRAY = 16 * 1024
 
 # The address of the picture: the picture itself, or a file in the folder. A webpage that draws the figure itself then doesn't load it.
-save_picture(png, page, folder::Nothing) = "data:image/png;base64,$(base64encode(png))"
-function save_picture(png, page, folder)
+save_picture(png, html_folder, folder::Nothing) = "data:image/png;base64,$(base64encode(png))"
+function save_picture(png, html_folder, folder)
     file = joinpath(folder, bytes2hex(sha256(png))[1:16] * ".png")
     write(file, png)
-    return address(file, page)
+    return address(file, html_folder)
 end
 
 # Save the large arrays. Returns those that stay in the HTML file, and the addresses of the files of the others by their numbers.
-save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, Any}()
+save_arrays(description, html_folder, folder::Nothing) = description.new_arrays, Dict{String, Any}()
 # Entries that lie next to each other have similar bytes at the same places, so an array is much smaller after compression if the file has all first bytes
 # of its entries, then all second bytes, and so on. `figures.js` puts them back.
 #
 #     entries    a₁a₂a₃  b₁b₂b₃  c₁c₂c₃
 #     file       a₁b₁c₁  a₂b₂c₂  a₃b₃c₃
-function save_arrays(description, page, folder)
+function save_arrays(description, html_folder, folder)
     arrays, own = description.new_arrays, sums(description)
     goes_out(number, many) = Desktop.count_bytes(many) >= LARGE_ARRAY && number ∉ own
     files = Dict{String, Any}()
@@ -127,7 +127,7 @@ function save_arrays(description, page, folder)
         file = joinpath(folder, bytes2hex(sha256(bytes))[1:16] * ".bin")
         width = length(bytes) ÷ length(many.values)
         isfile(file) || write(file, transcode(GzipCompressor, vec(permutedims(reshape(bytes, width, :)))))
-        files[string(number)] = (; file = address(file, page), width)
+        files[string(number)] = (; file = address(file, html_folder), width)
     end
     return filter(((number, many),) -> !goes_out(number, many), arrays), files
 end
@@ -239,6 +239,8 @@ end
 # different sizes can't change.
 size_part(plot, values) = nothing
 function size_part(plot::Scatter, values)
+    ## Markers `FastPixel()` have no rectangle that changes with `markersize`.
+    haskey(values, "size") && haskey(values, "offset") || return nothing
     markersize, rectangle = plot.markersize[], (; size = values["size"], offset = values["offset"])
     ## Makie gives one size as a width and a height.
     is_one = markersize isa VecTypes{2} && markersize[1] == markersize[2] > 0 && !any(value -> value isa Many, rectangle)

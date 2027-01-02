@@ -13,10 +13,10 @@
 #   - A core knows its parts, and `has_part` stops it before it calls a function that it lacks.
 
 # Each part has a bit. The first ones are the kinds of plots, in the order of `KINDS`. A text melts only in a transition, so that kind is a part of `moments`.
-const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests, :smoothing]
+const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests, :smoothing, :live]
 bit_of(part::Symbol) = UInt32(1) << (findfirst(==(part), PART_NAMES)::Int - 1)
-const VOLUME_PART, DASHES_PART, LARGE_PART, ORDER_PART, TRANSPARENCY_PART, ANIMATION_PART, MOMENTS_PART, SMOOTHING_PART =
-    bit_of.((:volume, :dashes, :large, :order, :transparency, :animation, :moments, :smoothing))
+const VOLUME_PART, DASHES_PART, LARGE_PART, ORDER_PART, TRANSPARENCY_PART, ANIMATION_PART, MOMENTS_PART, SMOOTHING_PART, LIVE_PART =
+    bit_of.((:volume, :dashes, :large, :order, :transparency, :animation, :moments, :smoothing, :live))
 const ALL_PARTS = typemax(UInt32)
 @inline has_part(core::At{Core}, part::UInt32) = core.parts & part != 0
 
@@ -51,6 +51,7 @@ end
 
 # The functions and the shaders of each part, in the order of `PART_NAMES`. The core never calls these functions without the part, and what only they call goes
 # with them. What belongs to several parts stays for each of them. A function of `requests` answers JavaScript.
+# `live` is for a figure that a running Julia keeps up to date: `window.js` uses it, and `save` never adds it.
 const CODE_OF_PARTS = [
     (name = :lines, functions = [], shaders = [PACKED_KINDS[1].shader]),
     (name = :shapes, functions = [], shaders = [PACKED_KINDS[2].shader]),
@@ -67,4 +68,5 @@ const CODE_OF_PARTS = [
     (name = :moments, functions = [read_ticks!, read_step!, find_moment!], shaders = [MIX, PACKED_KINDS[MELTING_KIND].shader]),
     (name = :requests, functions = [viewer_limits, viewer_array, viewer_share, viewer_close], shaders = [FINDS_LIMITS]),
     (name = :smoothing, functions = [smooth_pipeline!], shaders = [SMOOTH]),
+    (name = :live, functions = [viewer_draw_now, viewer_movable, viewer_shift, viewer_coast_time, viewer_zoom, read_play!, repeat_steps!], shaders = []),
 ]

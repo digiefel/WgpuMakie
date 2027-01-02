@@ -11,8 +11,8 @@
 #     code of the user, such as `x[] = 3` ──┘                          └─────▶ picture, for `save`
 #
 # One task, `show_windows`, does this for all figures with a window, each time that its screen shows a new frame. It runs on
-# Julia's main thread, as the code of the user does, because that code can change a figure at any time. A figure in a web page
-# has a task of its own, `show_page`. The thread of the library then draws the figures that changed. So while the REPL computes
+# Julia's main thread, as the code of the user does, because that code can change a figure at any time. A figure in a webpage
+# has a task of its own, `show_web_window`. The thread of the library then draws the figures that changed. So while the REPL computes
 # or Julia collects garbage, zooming waits, and the window still follows its size, shows its figure and closes. On macOS, the
 # window belongs to the main thread and waits too.
 
@@ -21,7 +21,7 @@
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
-- `title::String = "WgpuMakie"`: The title of the window, and of a web page that `save` writes.
+- `title::String = "WgpuMakie"`: The title of the window, and of a webpage that `save` writes.
 - `visible::Bool = true`: Show the native viewer window when true; run offscreen when false.
 - `px_per_unit = automatic`: The pixels for each unit of the figure in `colorbuffer` and in saved
   images. `automatic` takes the scale of the screen: of the window when the figure has one, else of
@@ -34,7 +34,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
-- `folder::Union{Nothing, String} = nothing`: For a figure that `save` writes as a web page, put the viewer and the large arrays into this
+- `folder::Union{Nothing, String} = nothing`: For a figure that `save` writes as a webpage, put the viewer and the large arrays into this
   folder, which several figures can share. It is relative to the HTML file. Without it, everything is in that file.
 - `transition::Float64 = 0`: How many seconds an open window or webpage takes to turn one figure into the next one that it displays,
   as [`play!`](@ref) does for a change of one figure. With 0, the next figure shows at once. It also does if it has other axes or
@@ -134,7 +134,7 @@ display(screen, next_fig)
 ```
 
 With a function `send`, the figures show in a webpage, or wherever else the viewer for browsers runs. JavaScript starts that viewer with
-`openViewer` of `web/page.js`.
+`openViewer` of `web/window.js`.
 
 ```julia
 screen = WgpuMakie.Screen() do bytes
@@ -161,10 +161,10 @@ mutable struct Screen <: Makie.MakieScreen
     figure::Union{Nothing, Makie.Figure}
     # What the library was told about the figure, and the figure there.
     description::Description
-    drawing::Union{Nothing, Desktop.Figure, PageFigure}
-    window::Union{Nothing, Desktop.Window, Page}
+    drawing::Union{Nothing, Desktop.Figure, WebFigure}
+    window::Union{Nothing, Desktop.Window, WebWindow}
     # What the screen opens in place of a window, if its figures show in a browser.
-    const page::Union{Nothing, Page}
+    const web_window::Union{Nothing, WebWindow}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
     # The screen that draws pictures of a figure that shows in a browser, because Julia can't read what the browser drew.
@@ -215,19 +215,19 @@ function Screen(scene::Scene, config::ScreenConfig)
     end
 end
 # Makie calls this for pictures, and tells their format.
-function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, format, args...; page = nothing)
+function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, format, args...; web_window = nothing)
     updated = Observable(nothing)
-    screen = Screen(config, scene, nothing, Description(), nothing, nothing, page, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = Screen(config, scene, nothing, Description(), nothing, nothing, web_window, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
 end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
 Screen(send::Function; screen_config...) =
-    Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
+    Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; web_window = WebWindow(send))
 # How to smooth the edges, and whether plots are drawn from their newest piece on.
 smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa, settings.ftbc)
 new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
-# A `Page` looks at its figure again and again.
+# A `WebWindow` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 
 Base.show(io::IO, screen::Screen) = print(io, "WgpuMakie.Screen(", isopen(screen) ? "open" : "closed", ")")
@@ -259,7 +259,7 @@ end
 
 # ## Showing a figure
 
-# The screen of `display(fig)`, and all screens with a window or a `Page`, both under `FIGURE_LOCK`.
+# The screen of `display(fig)`, and all screens with a window or a `WebWindow`, both under `FIGURE_LOCK`.
 const SHARED_WINDOW = Ref{Union{Nothing, Screen}}(nothing)
 const SCREENS = Screen[]
 const SHOWING = Ref{Union{Nothing, Task}}(nothing)
@@ -269,7 +269,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         attach!(screen, scene, figure)
         Makie.push_screen!(scene, screen)
         ## A webpage decides itself whether it is visible.
-        screen.config.visible || !isnothing(screen.page) || return screen
+        screen.config.visible || !isnothing(screen.web_window) || return screen
         isnothing(screen.window) && open_window!(screen)
         if !isnothing(screen.figure) && isnothing(screen.selection_listener)
             screen.selection_listener = Makie.on(selected -> highlight_selection!(screen, selected), selection(screen.figure); update = true)
@@ -383,7 +383,7 @@ end
 new_drawing(target) = Desktop.Figure(Desktop.device(), target)
 
 function open_window!(screen::Screen)
-    isnothing(screen.page) || return open_page!(screen, screen.page)
+    isnothing(screen.web_window) || return open_window!(screen, screen.web_window)
     screen.window = Desktop.Window(screen.config.title, size(screen.scene)...)
     push!(SCREENS, screen)
     ## A shader fits one order of colors, and the window may have another one than the pictures so far.
@@ -467,7 +467,7 @@ function show_changes!(screen::Screen)
         take_events!(screen)
         state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
         ## The browser waits for an answer to each step, also if it changed nothing.
-        screen.window isa Page && screen.window.taken != screen.description.answered && mark!(screen.description)
+        screen.window isa WebWindow && screen.window.taken != screen.description.answered && mark!(screen.description)
         screen.is_new = false
         ## The time of a rest is no step of an animation.
         is_rested = screen.window isa Desktop.Window && screen.window.rested
@@ -546,9 +546,9 @@ end
 
 # A drag with the tool for selecting, or with a new text or shape, is for the tools, so the browser moves no axis then.
 function find_movable!(screen::Screen)
-    page, tools = screen.window, screen.tools
-    page isa Page && !isnothing(screen.figure) || return
-    screen.description.steps = page.taken
+    (; window, tools) = screen
+    window isa WebWindow && !isnothing(screen.figure) || return
+    screen.description.steps = window.taken
     is_for_tools = !isnothing(tools) && (tools.selects || !isnothing(tools.adds))
     is_for_tools ? empty!(screen.description.movable) : find_movable!(screen.description, screen.figure)
     find_scrolls!(empty!(screen.description.scrolls), screen.scene)
@@ -639,7 +639,7 @@ animation = play!(fig, Shader(Scatter => Animation(elements = drift, pixels = gl
 close(animation)
 ```
 
-It shows in windows and in web pages.
+It shows in windows and in webpages.
 """
 function play!(figure, shader::Union{Shader, Transition, Animation})
     shader, figure = Shader(shader), Makie.get_figure(figure)
@@ -874,30 +874,30 @@ Makie.pick(scene::Scene, screen::Screen, xy::Makie.VecTypes{2}) = Makie.pick_clo
 Makie.pick_closest(scene::Scene, screen::Screen, xy, range) = something(iterate(pieces_near(screen, xy, range)), ((nothing, 0),))[1]
 Makie.pick_sorted(scene::Scene, screen::Screen, xy, range) = pieces_near(screen, xy, range)
 
-# ## In a web page
+# ## In a webpage
 
-function open_page!(screen::Screen, page::Page)
-    page.width > 0 || ((page.width, page.height) = size(screen.scene))
-    screen.window = open!(page)
+function open_window!(screen::Screen, window::WebWindow)
+    window.width > 0 || ((window.width, window.height) = size(screen.scene))
+    screen.window = open!(window)
     push!(SCREENS, screen)
     start_drawing!(screen)
-    fit!(page, screen, screen.scene)
+    fit!(window, screen, screen.scene)
     screen.closed = Base.Event()
     ## Code on the main thread can change its figures at any time, so what the browser shows follows on that thread. A server that shows
     ## a figure from another thread keeps its figure going while the REPL computes.
-    follow() = show_page(screen, page)
+    follow() = show_web_window(screen, window)
     errormonitor(Threads.threadid() == 1 ? Desktop.start_on_main_thread(follow) : Threads.@spawn follow())
     return
 end
 
 # Show the figures in the browser until the screen closes. Its next opening has another timer, and another task.
-function show_page(screen::Screen, page::Page, timer = page.timer)
-    while page.timer === timer
-        wait(page.look)
-        @lock FIGURE_LOCK screen.window === page && show_changes!(screen)
+function show_web_window(screen::Screen, window::WebWindow, timer = window.timer)
+    while window.timer === timer
+        wait(window.look)
+        @lock FIGURE_LOCK screen.window === window && show_changes!(screen)
     end
     ## The connection failed.
-    @lock FIGURE_LOCK isopen(page) || close(screen)
+    @lock FIGURE_LOCK isopen(window) || close(screen)
     return
 end
 
@@ -908,7 +908,7 @@ Apply a message from the webpage that shows `screen`, such as a new size or the 
 zoom. `bytes` is one of the messages that `openViewer` gives to its `send`.
 The call can return before the message is applied.
 """
-receive!(screen::Screen, bytes::AbstractVector{UInt8}) = (receive!(screen.page, bytes); nothing)
+receive!(screen::Screen, bytes::AbstractVector{UInt8}) = (receive!(screen.web_window, bytes); nothing)
 
 """
     confirm!(screen, count)
@@ -919,10 +919,10 @@ Tell `screen` that the viewer in the webpage has applied the first `count` messa
 `screen` sends some changes before the viewer has applied the earlier ones, so that new frames come just as often over a slow
 connection. How many depends on how long the confirmations take.
 """
-confirm!(screen::Screen, count::Integer) = (confirm!(screen.page, count); nothing)
+confirm!(screen::Screen, count::Integer) = (confirm!(screen.web_window, count); nothing)
 
 for_pictures(screen::Screen, window) = screen
-function for_pictures(screen::Screen, page::Page)
+function for_pictures(screen::Screen, window::WebWindow)
     unseen = screen.unseen
     if isnothing(unseen)
         unseen = screen.unseen = Screen(screen.scene, screen.config, nothing)

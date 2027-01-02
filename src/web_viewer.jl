@@ -33,7 +33,7 @@ end
 # shows through.
 function parts_of(description::Description, messages, scene::Scene, figure; can_change)
     bits = can_change ? Desktop.parts(messages, possible_changes(description, scene, figure)) : Desktop.parts(messages)
-    parts = [part.name for (i, part) in enumerate(web_parts("saved").parts) if bits >> (i - 1) & 1 == 1]
+    parts = [part.name for part in web_parts().parts if bits & part.bit != 0]
     foreach(part -> part.visible[] && append!(parts, parts_of_camera(part, Makie.cameracontrols(part))), all_scenes(scene))
     ## A plot without points gets them from JavaScript, and nobody knows how many.
     can_change && any(is_waiting, plots_of_user(scene, figure)) && push!(parts, "large")
@@ -72,28 +72,28 @@ const RECTANGLE_PARTS = ["triangles", "transparency", "lines"]
 parts_of_camera(scene, camera::Makie.Camera2D) = ["camera_numbers", "camera_flat", "translate_flat", "zoom_flat", RECTANGLE_PARTS...]
 parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", camera_name(camera), replace(camera_name(camera), "camera" => "center"), "rotate", "translate", "zoom", "unit"]
 
-# The list of `gen/core/parts.jl` for one of the two WebAssembly files.
-web_parts(name) = JSON.parsefile(joinpath(web_viewer_folder(), "$name.json"))
+# The list of `gen/core/parts.jl`.
+web_parts() = JSON.parsefile(joinpath(web_viewer_folder(), "core.json"))
 
 # ## The script
 
-# One script with the core of the viewer and the functions of Makie. Its files share their names, so each loses its imports and exports. It also has no comments and
+# One script with the core of the viewer. Its files share their names, so each loses its imports and exports. It also has no comments and
 # no indentation, because each reader of the webpage downloads it.
 function viewer_script(contents::ViewerContents)
     folder = web_viewer_folder()
-    all(isfile, joinpath.(folder, ["host.js", "core.js", "gestures.js", "control.js", "figures.js", "saved.wasm", "saved.json", "makie.wasm", "makie.json"])) ||
+    all(isfile, joinpath.(folder, ["host.js", "core.js", "gestures.js", "control.js", "figures.js", "core.wasm", "core.json"])) ||
         error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
     code(file) = replace(read(joinpath(folder, file), String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "", r"^ +"m => "")
-    bits = sum(UInt32(1) << (i - 1) for (i, part) in enumerate(web_parts("saved").parts) if part.name in contents.parts; init = UInt32(0))
+    bits = sum(part.bit for part in web_parts().parts if part.name in contents.parts; init = 0)
     return join(["// $(JSON.json(contents))"; code.(["host.js", "core.js", ("camera_numbers" in contents.parts ? ["gestures.js", "control.js"] : [])..., "figures.js"]); "const PARTS = $(JSON.json(contents.parts)), PART_BITS = $bits";
-        "const CORE = '$(web_program("saved", contents.parts))'"; "const MAKIE = '$("camera_numbers" in contents.parts ? web_program("makie", contents.parts) : "")'"; "export { open }\n"], "\n")
+        "const CORE = '$(web_program(contents.parts))'"; "export { open }\n"], "\n")
 end
 # A comment that has its lines for itself. One behind code stays, because `//` can also be a part of a text there, such as an address.
 const COMMENT = r"^ *(?://.*|/\*(?s:.*?)\*/ *)\n"m
 
-# A WebAssembly file with only these parts, compressed and as text. 7-Zip takes longer than the usual compression, 0.2 s, and makes the file 4 % smaller.
-function web_program(name, parts)
-    program = keep_parts!(read(joinpath(web_viewer_folder(), "$name.wasm")), web_parts(name), parts)
+# `core.wasm` with only these parts, compressed and as text. 7-Zip takes longer than the usual compression, 0.2 s, and makes the file 4 % smaller.
+function web_program(parts)
+    program = keep_parts!(read(joinpath(web_viewer_folder(), "core.wasm")), web_parts(), parts)
     return base64encode(read(pipeline(IOBuffer(program), `$(p7zip()) a -tgzip -mx9 -si -so -bso0 -bsp0 program`)))
 end
 

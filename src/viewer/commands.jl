@@ -125,8 +125,12 @@ const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0
 # Not in WebGPU either: each frame clears the texture before it draws on it. So figures of the same size can use one texture, because the graphics card draws their
 # frames one after the other. The host of a webpage does that.
 const ONE_FRAME = 0x00010000
-# The texture is only for one `render!`, and what is on it is lost at the end. So a graphics card that shares its memory with the processor, as in a Mac, needs no memory
-# for it: it draws the frame one small tile after the other, and keeps the pixels of a tile inside the chip. This is the number of wgpu.
+# The texture is only for one `render!`, and what is on it is lost at the end, so the graphics card doesn't have to write it to memory.
+#
+# The texture still takes memory. An Apple chip draws a frame one small tile after the other, keeps the pixels of a tile inside the chip, and offers textures without memory
+# for them. But it first collects the triangles of the whole `render!`, and has limited room for them. When a plot has more, such as a line of ten million points that
+# crosses itself everywhere, the chip draws those that it has, and has to save its tiles in memory before it goes on. Without that memory, the frame fails: it is
+# empty or magenta, or wgpu waits for it forever. How many triangles fit depends on the chip and the figure, and Metal doesn't tell.
 const ONE_PASS = 0x00020000
 
 "Make a buffer of `size` bytes on the graphics card."
@@ -190,7 +194,7 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 # and `DEPTH24_STENCIL8` a depth with such a counter.
 @enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8 DEPTH24_STENCIL8 R8
 
-# The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
+# The texture that the user sees: a window, a canvas of a webpage, or a picture that is saved.
 const SCREEN = 0
 const NOTHING = typemax(UInt32)
 

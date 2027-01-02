@@ -119,6 +119,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     unshrink()
     // A canvas that the webpage doesn't display can have no pixels.
     if (!canvas.width || !canvas.height) return false
+    // The canvas may be transparent: see `shrink`.
+    if (!size) host.configure()
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
@@ -149,6 +151,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   start()
   observer.observe(canvas)
   return {
+    /** The functions and the memory of `core.wasm`. */
+    functions: core,
     /** Read a figure description, as `WgpuMakie.describe` gives it. With several saved figures, `state` is the number of this one, from 1 on. */
     read(file, state = 1) {
       const { messages, arrays } = unpackFigure(file)

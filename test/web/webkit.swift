@@ -1,4 +1,4 @@
-// Open a web page in WebKit without a window, until this program is stopped: swift webkit.swift <address>
+// Open a webpage in WebKit without a window, until this program is stopped: swift webkit.swift <address>
 import WebKit
 
 let app = NSApplication.shared
