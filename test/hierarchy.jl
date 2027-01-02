@@ -222,6 +222,18 @@ end
     @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int)), fig2)
 end
 
+@testset "A million opaque line segments in a plane stay in each frame, whatever smooths their edges" begin
+    fig, scene = pixels_scene()
+    starts = [Point2f(mod(37i, 100), mod(i, 97)) for i in 1:(ViewerCore.LARGE_IN_SPACE + 1000)]
+    linesegments!(scene, [point + Point2f(3k, 2k) for point in starts for k in 0:1]; color = :red)
+    for gbaa in (true, false)
+        viewer = OpenViewer(fig, 0; gbaa)
+        first_frame = draw!(viewer, fig)
+        @test count_color(first_frame, :red) > 9000
+        @test draw!(viewer, fig) == first_frame
+    end
+end
+
 @testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
     fig, scene = pixels_scene()
     zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
