@@ -128,11 +128,9 @@ function describe(figure, shader = Shader())
     description = Description(; transitions = true)
     return @lock FIGURE_LOCK begin
         Makie.update_state_before_display!(figure)
-        set_transitions!(figure, shader)
         try
-            with_arrays(describe!(description, figure), description.new_arrays)
+            with_transitions(() -> with_arrays(describe!(description, figure), description.new_arrays), figure, shader)
         finally
-            clear_transitions!(figure)
             forget!(description)
         end
     end
@@ -239,7 +237,8 @@ function remove_missing!(description::Description, scenes, plots)
         id in plots && continue
         off(known.listener)
         delete!(description.plots, id)
-        known.shows && remove_part!(description, "remove_plot", :plot, known.number)
+        ## A transition that the user chose can say how the plot goes.
+        known.shows && remove_part!(() -> description.transitions && put_choice!(description.batch, transition_of(known.plot)), description, "remove_plot", :plot, known.number)
     end
     ## A plot that has nothing to draw any more has no animation and no arrays either. The animation goes first, because it uses the arrays.
     for id in collect(keys(description.animations))
@@ -261,9 +260,11 @@ function remove_missing!(description::Description, scenes, plots)
     end
     return
 end
-function remove_part!(description::Description, op, kind, number)
+remove_part!(description::Description, op, kind, number) = remove_part!(Returns(nothing), description, op, kind, number)
+function remove_part!(put_more!, description::Description, op, kind, number)
     message = open_message!(description.batch, op)
     field!(description.batch, "number", number)
+    put_more!()
     close!(description.batch, message)
     push!(description.free[kind], number)
     return
@@ -447,11 +448,7 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     field!(batch, "order", UInt32(known.order))
     description.transitions && put_identity!(description, plot, id)
     put_painter!(batch, "painter", painter)
-    if description.transitions
-        transition = transition_of(plot)
-        put_step!(batch, transition.step)
-        put_painter!(batch, "passing", transition.painter)
-    end
+    description.transitions && put_choice!(batch, transition_of(plot))
     ## A transition also needs the invisible plots, so the viewer can have this one as invisible from the last transition.
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
@@ -488,7 +485,7 @@ function put_identity!(description::Description, @nospecialize(plot), id)
     name = get(description.names, id, nothing)
     isnothing(name) || field!(batch, "name", name)
     line = get(description.ticks, id, nothing)
-    field!(batch, "change", string(change_of(line, plot)))
+    field!(batch, "change", string(usual_change(line, plot)))
     field!(batch, "letters", letters(attr))
     plot isa Makie.Text && field!(batch, "strings", UInt32(count(!isempty, attr[:text_blocks][])))
     ticks = isnothing(line) ? nothing : ticks_of(line, plot)

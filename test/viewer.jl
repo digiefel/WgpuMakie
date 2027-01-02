@@ -896,10 +896,93 @@ difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)
             foreach(_ -> see(player, 0), 1:2)
             shown = see(player, share)
             play!(() -> second!(fig, ax, plots), player)
-            @test difference(see(player, 10), shown) < 0.002
-            foreach(time -> see(player, time), 10:0.2:10.8)
-            @test see(player, 11.1) == picture(fig)
+            @test difference(see(player, share), shown) < 0.002
+            foreach(time -> see(player, share + time), 0:0.2:0.8)
+            @test see(player, share + 1.1) == picture(fig)
             name == "a plot that goes" && break
+        end
+    end
+
+    @testset "Several play at once, each with its own time" begin
+        ## A small dot, and then two others, one above the other.
+        function two_dots()
+            fig, scene = pixels_scene()
+            third = scatter!(scene, [Point2f(50, 5)]; color = :black, markersize = 4)
+            low, high = (scatter!(scene, [Point2f(20, y)]; color = :black, markersize = 10, marker = :rect) for y in (25, 75))
+            player = Player(fig)
+            see(player, 0)
+            return player, low, high, () -> delete!(scene, third)
+        end
+        across(seen, rows) = middle_of_ink(seen[:, rows])[1]
+        places(player, time) = (seen = see(player, time); (low = across(seen, 60:90), high = across(seen, 10:40)))
+
+        player, low, high, _ = two_dots()
+        play!(() -> low[1] = [Point2f(80, 25)], player; seconds = 2)
+        foreach(_ -> see(player, 0), 1:2)
+        see(player, 0.5)
+        play!(() -> high[1] = [Point2f(80, 75)], player; seconds = 1)
+        foreach(_ -> see(player, 0.5), 1:2)
+        @test all(isapprox.(Tuple(places(player, 1)), (50.5, 50.5); atol = 1))
+        @test all(isapprox.(Tuple(places(player, 1.25)), (58, 65.5); atol = 1))
+        @test all(isapprox.(Tuple(places(player, 1.75)), (73, 80.5); atol = 1)) && plays(player)
+        @test see(player, 2.1) == picture(player.fig) && !plays(player)
+
+        @testset "a later one takes only what it changes: $name" for (name, change!) in (
+                ("a plot before it goes", (low, high, drop!) -> drop!()),
+                ("the later one is shorter", (low, high, drop!) -> high.color = :gray),
+            )
+            player, low, high, drop! = two_dots()
+            play!(() -> low[1] = [Point2f(80, 25)], player)
+            foreach(_ -> see(player, 0), 1:2)
+            see(player, 0.3)
+            play!(() -> change!(low, high, drop!), player; seconds = 0.2)
+            foreach(_ -> see(player, 0.3), 1:2)
+            @test places(player, 0.4).low ≈ 44.5 atol = 1
+            @test places(player, 0.7).low ≈ 62.5 atol = 1
+            @test see(player, 1.1) == picture(player.fig)
+        end
+
+        @testset "two of one plot, the later one from where the plot is" begin
+            player, low, high, _ = two_dots()
+            play!(() -> foreach((low, high), (25, 75)) do dot, y; dot[1] = [Point2f(80, y)]; end, player)
+            foreach(_ -> see(player, 0), 1:2)
+            see(player, 0.5)
+            play!(() -> low[1] = [Point2f(20, 25)], player; seconds = 2)
+            foreach(_ -> see(player, 0.5), 1:2)
+            @test all(isapprox.(Tuple(places(player, 0.75)), (46.75, 65.5); atol = 1))
+            @test all(isapprox.(Tuple(places(player, 1.5)), (35.5, 80.5); atol = 1))
+        end
+
+        @testset "what changes without one shows at once" begin
+            player, low, high, _ = two_dots()
+            play!(() -> low[1] = [Point2f(80, 25)], player)
+            foreach(_ -> see(player, 0), 1:2)
+            see(player, 0.25)
+            high[1] = [Point2f(60, 75)]
+            tell!(player)
+            @test all(isapprox.(Tuple(places(player, 0.5)), (50.5, 60.5); atol = 1))
+        end
+
+        @testset "nothing jumps when the later one starts: $name" for (name, first!, later!) in (
+                ("the axis of a plot turns around", s -> s.ax.xreversed = true, s -> s.dots.markersize = 30),
+                ("dots leave an axis that turns around, and it turns back", s -> (s.ax.xreversed = true; s.dots.visible = false), s -> s.ax.xreversed = false),
+                ("an axis disappears while its ticks change", s -> limits!(s.inset, 0, 50, 0, 50), s -> delete!(s.inset)),
+                ("the axis before one with new ticks disappears", s -> limits!(s.inset, 0, 50, 0, 50), s -> delete!(s.ax)),
+            )
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1]; limits = (0, 10, 0, 10))
+            dots = scatter!(ax, [Point2f(i, 10 - i / 2) for i in 1:5]; color = :red, markersize = 15)
+            inset = Axis(fig[1, 2]; limits = (0, 10, 0, 10), xticklabelsize = 10)
+            parts = (; ax, dots, inset)
+            player = Player(fig)
+            see(player, 0)
+            play!(() -> first!(parts), player)
+            foreach(_ -> see(player, 0), 1:2)
+            before = copy(see(player, 0.3))
+            play!(() -> later!(parts), player; seconds = 2)
+            foreach(_ -> see(player, 0.3), 1:2)
+            @test difference(see(player, 0.3), before) < 0.002
+            @test see(player, 5) == picture(fig)
         end
     end
 

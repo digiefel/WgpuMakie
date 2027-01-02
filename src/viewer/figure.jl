@@ -155,8 +155,9 @@ Ordering(region::At{Region}) = Ordering(0, 0, Items{Int}(region), 0, true, 0, 0,
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` and `given` are the sums of `made` and `given` of its
 # arrays when `group` was made.
 struct Plot <: Record
-    exists::Bool
+    # These fields go along with a copy of the plot: see `copy_start!`.
     kind::Int
+    exists::Bool
     # A number made from its name, or 0.
     name::UInt64
     scene::Int
@@ -168,20 +169,45 @@ struct Plot <: Record
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
-    # Whether a line or a marker finds its own edges: see `is_soft`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
+    # Whether a line or a marker finds its own edges: see `is_soft`.
     saves_edges::Bool
-    shows_edges::Bool
-    is_level::Bool
     # Whether the frame has four colors in each pixel.
     msaa::Bool
-    # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
-    see_through::Bool
-    ordering::Int
     # How high the plot lies in its scene.
     height::Float32
     # Whether all of its points have one height, and that height with the one that its markers add.
     is_flat::Bool
     plane::NTuple{2, Float32}
+    # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
+    letters::Int
+    # How many strings a text has.
+    strings::Int
+    change::Change
+    # How it does so if the user chose nothing.
+    usual::Change
+    # The number of the last choice of the user for how it changes, with `step` and `passing`, or 0. It `is_chosen` while the plot has what that choice says:
+    # each choice is for the changes of one transition, and the next message about the plot can still have it.
+    choice::Int
+    is_chosen::Bool
+    # The transition that brings it here, by the number of its clock, or 0: see `play.jl`.
+    clock::Int
+    # For a plot of the kept figure, the number of the same plot in the figure as it will be, or 0 if that one lacks it.
+    partner::Int
+    # Whether it fades in turns in its transition: 1 if not, 2 if so, and 0 until that is known.
+    turns::Int
+    # Whether it was disappearing when a new transition stopped the one before.
+    leaves::Bool
+    # The moment of the transition if the plot is one between two figures that `passing` colors, and else -1.
+    moment::Float32
+    # A number made from the values and the ticks that the last message gave it. The core computes some of `values` for its shader.
+    told::UInt64
+    # Each plot has its own ones of these.
+    # `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
+    shows_edges::Bool
+    is_level::Bool
+    # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
+    see_through::Bool
+    ordering::Int
     # The depth of a flat plot in the picture, and whether its pieces have layers: see `large.jl`.
     depth::Float64
     has_layers::Bool
@@ -196,11 +222,6 @@ struct Plot <: Record
     holder::Int
     sharing::UInt64
     selection::Selection
-    # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
-    letters::Int
-    # How many strings a text has.
-    strings::Int
-    change::Change
     # Whether it fades in turns with a plot in the same place, in the figure between two states: see `find_turns!`.
     takes_turns::Bool
     ticks::Ticks
@@ -208,8 +229,6 @@ struct Plot <: Record
     # What colors its pixels: `painter` always, and `passing` in its place while a transition brings the plot here.
     painter::Painter
     passing::Painter
-    # The moment of the transition if the plot is one between two figures that `passing` colors, and else -1.
-    moment::Float32
     # The buffer with the parameters of the painter, and its size in bytes.
     paint::UInt32
     paint_bytes::Int
@@ -228,8 +247,6 @@ struct Plot <: Record
     lengths::Lengths
     # The round in which it is drawn from its newest piece on, or 0: see `plan_rounds!` in `large.jl`.
     round::Int
-    # Whether it was disappearing when a new transition stopped the one before.
-    leaves::Bool
 end
 
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
@@ -243,7 +260,15 @@ struct Scene <: Record
     ambient::NTuple{3, Float32}
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
+    # These and the numbers go along with a copy of the scene: see `copy_start!`.
     exists::Bool
+    clear::Bool
+    visible::Bool
+    name::UInt64
+    parent::Int
+    # As in a plot.
+    clock::Int
+    partner::Int
     # `projection` and `projectionview` as the last message gave them. The user can have moved the scene since: see `move.jl`.
     told::NTuple{2, NTuple{16, Float32}}
     # The same for `area` and `shown`.
@@ -254,10 +279,6 @@ struct Scene <: Record
     scrolls::Items{Float32}
     # How far up the user has moved the contents since the last message, in units of the figure.
     scrolled::Float64
-    name::UInt64
-    parent::Int
-    clear::Bool
-    visible::Bool
     # `LIGHT` numbers for each light, as `put_lights!` in WgpuMakie explains them.
     lights::Items{Float32}
     # The scene that starts its group: see `draw_groups!`.
@@ -278,6 +299,13 @@ struct Scene <: Record
 end
 const SCENE_NUMBERS = fieldoffset(Scene, Base.fieldindex(Scene, :exists)) ÷ 4 % Int
 numbers_of(scene::At{Scene}) = address(scene)
+
+# Copy the fields of a plot, a scene or the ticks of an axis that come before the field `stop`.
+copy_start!(to::At{T}, from::At{T}, ::Val{stop}) where {T, stop} = copy_bytes!(address(to), address(from), Int(fieldoffset(T, Base.fieldindex(T, stop))))
+copy_start!(to::At{Plot}, from::At{Plot}) = copy_start!(to, from, Val(:shows_edges))
+copy_start!(to::At{Scene}, from::At{Scene}) = copy_start!(to, from, Val(:told))
+copy_start!(to::At{Ticks}, from::At{Ticks}) = copy_start!(to, from, Val(:values))
+copy_start!(to::At{Step}, from::At{Step}) = copy_start!(to, from, Val(:attributes))
 
 # The scenes that share their depths, by the scene that starts the group, or the plots high above the whole figure: see
 # `draw_groups!`.
@@ -358,6 +386,8 @@ struct Mix
     counts::NTuple{3, Int}
     widths::NTuple{3, Int}
     plot::Int
+    # The plot that has the result.
+    owner::Int
     # The arrays that it mixes and the one with the result, and how often the first two had another buffer when the group was made.
     arrays::NTuple{3, At{ArrayPart}}
     made::Int
@@ -400,6 +430,8 @@ struct Between <: Record
     first::Int
     second::Int
     versions::NTuple{2, Int}
+    # How far all parts have gone, if no transition plays.
+    moment::Float32
     scenes::Items{NTuple{2, Int}}
     plots::Items{NTuple{2, Int}}
     mixes::Items{Mix}
@@ -412,18 +444,12 @@ struct Between <: Record
     groups::Items{UInt32}
 end
 Between(own::Region, region::At{Region}, figure::At{Figure}, first::Int, second::Int, versions::NTuple{2, Int}) =
-    Between(own, figure, first, second, versions, Items{NTuple{2, Int}}(region), Items{NTuple{2, Int}}(region), Items{Mix}(region),
+    Between(own, figure, first, second, versions, 0, Items{NTuple{2, Int}}(region), Items{NTuple{2, Int}}(region), Items{Mix}(region),
         Items{StepBetween}(region), Items{At{ArrayPart}}(region), Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region), Items{UInt32}(region))
 
-# A transition that the core plays by itself: see `play.jl`.
-struct Play <: Record
-    # The memory of all that follows.
-    region::Region
-    # What the figure looked like before, and the buffers that only this one still needs.
-    first::At{Figure}
-    buffers::Items{UInt32}
-    # How much of the change has happened after equal parts of the time, from 0 to 1.
-    ease::Items{Float32}
+# The clock of a transition that the core plays by itself: see `play.jl`.
+struct Clock
+    number::Int
     seconds::Float64
     # When the time began to run, in seconds, and the number of frames so far, where 2 stands for all more. A video starts with 1, so its time runs from
     # its first frame on.
@@ -431,6 +457,20 @@ struct Play <: Record
     frames::Int
     # The moment of the last frame, or 0 before the first one.
     moment::Float32
+    # The entries of `eases` that say how much of the change has happened after equal parts of the time, from 0 to 1: all after the first `before`.
+    before::Int
+    count::Int
+end
+
+# The transitions that play, each with a clock.
+struct Play <: Record
+    # The memory of all that follows.
+    region::Region
+    # What the parts that change looked like before, and the buffers that only these still need.
+    first::At{Figure}
+    buffers::Items{UInt32}
+    clocks::Items{Clock}
+    eases::Items{Float32}
 end
 
 # A movement or a zoom of the user that Makie has not answered yet: see `move.jl`. A place x between -1 and 1 in the scene goes to `x_scale` * x + `x_shift`,
@@ -464,8 +504,10 @@ struct Core <: Record
     figure::At{Figure}
     states::Items{At{Figure}}
     between::Between
-    # The transition that plays, or 0, and the number of transitions so far.
+    # The transitions that play, or 0, and the whole figure before the messages that start another one, while the core reads these.
     play::At{Play}
+    before::At{Play}
+    # Counts the transitions, and how often the kept figure changed.
     plays::Int
     # The time of the last frame, in seconds from any start.
     now::Float64
@@ -560,7 +602,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
     push!(core.states, figure)
@@ -568,7 +610,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
 end
 "Give all memory of a core back to the host."
 function close_core!(core::At{Core})
-    is_playing(core) && forget_play!(core)
+    is_playing(core) && forget_play!(core.play)
     let_go!(core.between.region)
     let_go!(core.region)
     let_go(address(core))
@@ -632,6 +674,7 @@ function read_message!(core::At{Core}, r::At{Reader})
         for _ in 1:list!(r)
             read_message!(core, r)
         end
+        has_part(core, LIVE_PART) && address(core.before) != 0 && start_play!(core)
     elseif op == name"put_array"
         read_array!(core, r, true)
     elseif op == name"make_array"
@@ -664,7 +707,9 @@ function read_message!(core::At{Core}, r::At{Reader})
         remove_array!(core, whole!(r))
     elseif op == name"remove_plot"
         skip!(r)
-        remove_plot!(core, whole!(r))
+        number = whole!(r)
+        has_part(core, LIVE_PART) && address(core.before) != 0 && read_way_out!(core, number, r, count - 1)
+        remove_plot!(core, number)
     elseif op == name"remove_scene"
         skip!(r)
         scene = core.figure.scenes[whole!(r)]
@@ -810,8 +855,8 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, 0, 0, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
+    plot = new!(region, Plot(kind, true, 0, 0, 0, true, false, false, false, false, false, false, 0, false, (0, 0), 0, 0, FADES, FADES, 0, false, 0, 0, 0, false, -1, 0,
+        false, false, false, 0, 0, false, ALL_PIECES, false, false, false, 0, 0, selection, false, Ticks(region), Step(region), Painter(region), Painter(region), new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region), true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -848,33 +893,32 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         plot = figure.plots[number] = new_plot!(core, figure.region, kind)
     end
     forget_ticks!(plot.ticks)
-    plot.step.pipeline = 0
+    choice, plot.choice = plot.choice, 0
     ## A painter without a change goes on from its time.
     before = plot.painter.key
-    plot.painter.key = plot.passing.key = 0
+    plot.painter.key = 0
     plot.strings = 0
     plot.is_flat = false
-    plot.change = FADES
+    plot.told = 0
     for _ in 3:count
         field = name!(r)
+        read_choice!(core, plot, r, field, choice) && continue
         if field == name"scene"
             plot.scene = whole!(r)
         elseif field == name"name"
             plot.name = name!(r)
         elseif field == name"letters"
             plot.letters = whole!(r)
-        elseif field == name"change"
-            plot.change = change!(r)
         elseif field == name"strings"
             plot.strings = whole!(r)
         elseif field == name"ticks"
+            start = r.at
             has_part(core, MOMENTS_PART) ? read_ticks!(plot.ticks, r) : skip!(r)
-        elseif field == name"step"
-            has_part(core, MOMENTS_PART) ? read_step!(core, plot, KINDS[kind], r) : skip!(r)
+            for at in start:(r.at - Address(1))
+                plot.told = mixed(plot.told, load(UInt8, at) % UInt64)
+            end
         elseif field == name"painter"
             read_painter!(plot.painter, r)
-        elseif field == name"passing"
-            read_painter!(plot.passing, r)
         elseif field == name"order"
             plot.order = whole!(r)
         elseif field == name"plane"
@@ -902,11 +946,44 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     end
     plot.values[4 * place(KINDS[kind], KINDS[kind].roles.number) + 1] = Float32(number)
     plot.values[4 * place(KINDS[kind], KINDS[kind].roles.overdraw) + 1] = Float32(plot.overdraw)
+    for value in plot.values
+        plot.told = mixed(plot.told, reinterpret(UInt32, value) % UInt64)
+    end
     plot.height = plot.values[4 * place(KINDS[kind], KINDS[kind].roles.model) + 15]
     plot.painter.key == before || (plot.painter.began = -1)
+    plot.choice == 0 && forget_choice!(plot)
     plot.changed = true
     figure.sorted = false
     return nothing
+end
+function forget_choice!(plot::At{Plot})
+    plot.step.pipeline, plot.passing.key, plot.change, plot.is_chosen = 0, 0, plot.usual, false
+    return nothing
+end
+
+# Read a field that says how a plot changes. They come in this order: `change`, and if the user chose something, `choice`, `chosen`, `step` and `passing`.
+# `last` is the choice that the plot had. Returns whether it was such a field.
+function read_choice!(core::At{Core}, plot::At{Plot}, r::At{Reader}, field::UInt64, last::Int)
+    if field == name"change"
+        plot.usual = change!(r)
+    elseif field == name"choice"
+        plot.choice = whole!(r)
+        if plot.choice != last
+            forget_choice!(plot)
+            plot.is_chosen = true
+        end
+    elseif !(field in (name"chosen", name"step", name"passing"))
+        return false
+    elseif !plot.is_chosen
+        skip!(r)
+    elseif field == name"chosen"
+        plot.change = change!(r)
+    elseif field == name"passing"
+        read_painter!(plot.passing, r)
+    else
+        has_part(core, MOMENTS_PART) ? read_step!(core, plot, KINDS[plot.kind], r) : skip!(r)
+    end
+    return true
 end
 
 # What changes in a plot that the figure has: `number` comes first, and then any of `visible`, `opaque`, `attributes` and `parameters`. All else stays.
@@ -1045,7 +1122,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, 0, true))
+    false, false, true, 0, 0, 0, 0, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Items{Float32}(region), 0, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, 0, true))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
