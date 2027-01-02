@@ -57,11 +57,11 @@ install(path, folder) = (file = cp(path, joinpath(folder, basename(path)); force
 if ARGS[1] == "web"
     include("parts.jl")
     # Julia copies small functions into each place that calls them, which saves the time of a call. Each reader of a webpage downloads these copies, so
-    # here only functions with a cost of up to 30 are copied, by Julia's estimate of the time that they take. That makes the compressed core 9 % smaller than
-    # with Julia's limit of 100, and a frame takes a few microseconds longer. With a limit of 20, the core grows again.
+    # here only functions with a cost of up to 40 are copied, by Julia's estimate of the time that they take. The compressed core is 7 % larger with a limit of 80,
+    # and Julia's own limit is 100. Below 40, the core grows again. A frame takes a few microseconds longer than with Julia's limit.
     # Some functions in the core for an entry of a matrix have `@inline`: only as a part of their caller do they need no check of the entry's number,
     # whose error WebAssembly lacks.
-    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = 30)
+    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = 40)
     # The steps of a range are never 0 here, so this needs no error, which WebAssembly lacks.
     @override function Base.steprange_last(start::Int, step::Int, stop::Int)
         stop == start && return stop
@@ -131,9 +131,10 @@ if ARGS[1] == "web"
     ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
     ## each function can change (`generate-global-effects`), so that it can move and join more calls. The linker puts nothing into the first
     ## 1024 bytes of the memory, and with `low-memory-unused` Binaryen can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps.
+    ## It first undoes how LLVM nested the code (`flatten`), and writes the loops and branches anew (`rereloop`), which come out shorter.
     ## The functions of parts stay functions of their own.
     separate = ["--no-inline=$(compiled_name(f))_*" for part in parts for f in part.functions]
-    options = `$separate --generate-global-effects -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
+    options = `$separate --generate-global-effects --flatten --rereloop -O3 -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
     folder = mktempdir()
     named, small = joinpath(folder, "named.wasm"), joinpath(folder, "core.wasm")
     run(`$(Binaryen_jll.wasmopt()) $options $path -g -o $named`)

@@ -34,6 +34,8 @@ function in_a_scene(points, limits; settings...)
     update_cam!(scene, limits)
     return fig, plot
 end
+# The next frame of a video, as `picture` gives it.
+next_frame(video) = [round.(UInt8, 255 .* (Makie.red(c), Makie.green(c), Makie.blue(c))) for c in reverse(Makie.colorbuffer(video.screen, Makie.GLNative); dims = 2)]
 # Whether at most one pixel in a thousand differs much: a transition rounds places in another way.
 looks_like(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 60, zip(a, b)) < length(a) / 1000
 
@@ -111,6 +113,30 @@ looks_like(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 60, zi
         tell!(player)
         @test looks_like(copy(see(player, 0.5)), at_places(places(); markersize = 12))
         @test see(player, 1.1) == picture(fig)
+    end
+
+    @testset "A plot keeps the way that its `play!` gave it while another `play!` changes other plots, $when" for (when, other_shader) in (
+            ("which have no function", plot -> Shader(Shaders.Fade)),
+            ("which have one", plot -> Shader(Scatter => Transition(elements = straight))),
+        )
+        fig, plot = dots(points, Rect2f(0, 0, 1, 1))
+        other = scatter!(Makie.parent_scene(plot), [Point2f(0.5)]; markersize = 3, visible = false)
+        before, height = state(plot), 0.3
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        WgpuMakie.play!(() -> plot[1] = reverse(points), fig, Shader(plot => Transition(elements = on_an_arc, parameters = (; height))); duration = 1)
+        foreach(_ -> recordframe!(video), 1:2)
+        WgpuMakie.play!(() -> other.markersize = 4, fig, other_shader(other); duration = 0.2)
+        foreach(_ -> recordframe!(video), 1:3)
+        seen = next_frame(video)
+        places = [on_an_arc(before, state(plot; height = Float32(height)), 0.5f0, i).positions for i in 1:40]
+        @test looks_like(seen, map(c -> c[1:3], at_places(places; markersize = 12)))
+        ## The next one without a function moves it on a straight way.
+        foreach(_ -> recordframe!(video), 1:6)
+        WgpuMakie.play!(() -> plot[1] = points, fig; duration = 0.2)
+        recordframe!(video)
+        halfway = [(a + b) / 2 for (a, b) in zip(points, reverse(points))]
+        seen = next_frame(video)
+        @test looks_like(seen, map(c -> c[1:3], picture(dots(halfway, Rect2f(0, 0, 1, 1))[1])))
     end
 
     @testset "A function moves what appears and what disappears" begin

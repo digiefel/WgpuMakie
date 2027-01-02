@@ -383,7 +383,7 @@ shine(now, i) = Vec4f(now.color[1], now.color[2] * sin(now.time), now.color[3], 
     figure, _, plot = Makie.scatter([Point2f(0), Point2f(1)]; color = [0.0f0, 1.0f0])
     close(WgpuMakie.play!(figure, WgpuMakie.Animation(elements = shift, pixels = shine, parameters = (; speed = 1))))
     WgpuMakie.set_transitions!(figure, WgpuMakie.Shader(plot => WgpuMakie.Transition(elements = lift)))
-    WgpuMakie.clear_transitions!(figure)
+    WgpuMakie.take_transitions!(figure)
     empty!(TRANSLATED)
 end
 

@@ -69,8 +69,11 @@ end
 
 # ## Transitions of plots
 
-# What a plot has during a transition: the name of a predefined one, the program that computes its arrays, and the painter of its pixels.
+# What a plot has during a transition: the name of a predefined one, the program that computes its arrays, and the painter of its pixels. Each has another
+# `number`, or 0 if nobody chose it. The viewer uses each only for the changes of one `play!`, so a later one without a choice for the plot starts as
+# usual, and a plot that an earlier `play!` still moves keeps its way: see `start_play!` of the core.
 struct PlotTransition
+    number::UInt64
     predefined::Union{Symbol, Nothing}
     step::Union{Step, Nothing}
     painter::Union{Painter, Nothing}
@@ -79,27 +82,49 @@ function PlotTransition(plot, transition::Transition)
     parameters = Parameters(plot, transition.parameters)
     step = isnothing(transition.elements) ? nothing : Step(plot, transition.elements, parameters)
     painter = isnothing(transition.pixels) ? nothing : Painter(plot, transition.pixels, :moment, parameters)
-    return PlotTransition(transition.predefined, step, painter)
+    return PlotTransition(next_version(), transition.predefined, step, painter)
 end
 const TRANSITIONS = WeakKeyDict{AbstractPlot, PlotTransition}()
-transition_of(plot) = get(TRANSITIONS, plot, PlotTransition(nothing, nothing, nothing))
+transition_of(plot) = get(TRANSITIONS, plot, PlotTransition(0, nothing, nothing, nothing))
 
-# Give the plots of a figure the transitions of `shader`, and take back those of an earlier one. Nothing changes if a function can't run.
+# Give the plots of a figure the transitions of `shader`. Nothing changes if a function can't run.
 function set_transitions!(figure::Makie.Figure, shader::Shader)
     chosen = [plot => PlotTransition(plot, transition) for (plot, transition) in choose_shaders(shader, figure)]
-    clear_transitions!(figure)
     foreach(((plot, transition),) -> TRANSITIONS[plot] = transition, chosen)
     return
 end
-function clear_transitions!(figure::Makie.Figure)
-    clear(plot) = (delete!(TRANSITIONS, plot); foreach(clear, plot.plots))
-    clear(scene::Scene) = (foreach(clear, scene.plots); foreach(clear, scene.children))
-    clear(Makie.get_scene(figure))
-    return
+# Call `f` while the plots of a figure have the transitions of `shader` and no others.
+function with_transitions(f, figure::Makie.Figure, shader::Shader)
+    before = take_transitions!(figure)
+    try
+        set_transitions!(figure, shader)
+        return f()
+    finally
+        take_transitions!(figure)
+        foreach(((plot, transition),) -> TRANSITIONS[plot] = transition, before)
+    end
+end
+function take_transitions!(figure::Makie.Figure)
+    taken = Pair{AbstractPlot, PlotTransition}[]
+    function take(plot)
+        haskey(TRANSITIONS, plot) && push!(taken, plot => pop!(TRANSITIONS, plot))
+        foreach(take, plot.plots)
+        return
+    end
+    take(scene::Scene) = (foreach(take, scene.plots); foreach(take, scene.children))
+    take(Makie.get_scene(figure))
+    return taken
 end
 
-# How the core lets a plot come and go, where `line` is its axis if it shows ticks. The function for elements needs the letters of a text one by one.
-function change_of(line, plot)
-    (; predefined, step) = transition_of(plot)
-    return something(predefined, isnothing(step) ? usual_change(line, plot) : :fade)
+# What the user chose for how a plot changes, in the order in which the core reads it. The function for elements needs the letters of a text one by one,
+# so then no text melts.
+function put_choice!(batch::Batch, transition::PlotTransition)
+    (; number, predefined, step, painter) = transition
+    number == 0 && return
+    field!(batch, "choice", number)
+    way = something(predefined, isnothing(step) ? Some(nothing) : :fade)
+    isnothing(way) || field!(batch, "chosen", string(way))
+    put_step!(batch, step)
+    put_painter!(batch, "passing", painter)
+    return
 end

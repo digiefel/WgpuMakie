@@ -33,6 +33,8 @@
 #
 #     with a step  first ●──╮        ╭───● second        the shader that comes with the plot
 #                           ╰───●────╯
+#
+# All of this is for one moment. While several transitions play at once, each plot and each scene has the moment of its own one: see `play.jl`.
 
 """
 Write the commands that draw the moment `moment` between the figures `first` and `second`, from 0 to 1, and return them. The
@@ -53,10 +55,29 @@ end
         between.first, between.second, between.versions = first, second, versions
         pair_parts!(core, between)
     end
-    mix_scenes!(core, between, moment)
-    mix_plots!(core, between, moment)
-    mix_arrays!(core, between, moment)
+    between.moment = moment
+    mix_scenes!(core, between)
+    mix_plots!(core, between)
+    mix_arrays!(core, between)
     return nothing
+end
+
+# While transitions play, each part has the moment of its own one: see `play.jl`.
+has_clocks(between::At{Between}) = between.first == KEPT
+moment_of(core::At{Core}, between::At{Between}, part::Union{At{Scene}, At{Plot}}) = has_clocks(between) ? moment_of(core.play, part.clock) : between.moment
+# Whether no transition changes the part. Then it shows as it is in the second figure.
+rests(between::At{Between}, part::Union{At{Scene}, At{Plot}}) = has_clocks(between) && part.clock == 0
+
+# A scene of the figure between as it is in the first or in the second figure. If one lacks the scene, it is that of the other.
+function scene_at(core::At{Core}, between::At{Between}, number::Int, state::Int)
+    i, k = between.scenes[number]
+    takes_first = k == 0 || state == 1 && i != 0 && !rests(between, between.figure.scenes[number])
+    return takes_first ? state_of(core, between.first).scenes[i] : state_of(core, between.second).scenes[k]
+end
+# The scene through which one sees the points of `plot` in one of the two figures. If another transition moves the scene, or none, both are the scene as it is now.
+function scene_around(core::At{Core}, between::At{Between}, plot::At{Plot}, state::Int)
+    scene = between.figure.scenes[plot.scene]
+    return has_clocks(between) && plot.clock != scene.clock ? scene : scene_at(core, between, plot.scene, state)
 end
 
 mix(a, b, moment) = a + (b - a) * moment
@@ -112,9 +133,10 @@ end
 #     between them     picture   axis   legend   axis 2
 #
 function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
-    figure, named = between.figure, new!(between.region, Index(between.region))
+    figure, named, partners = between.figure, new!(between.region, Index(between.region)), new!(between.region, Index(between.region))
     for i in a.order
-        put!(named, a.scenes[i].name, i)
+        scene = a.scenes[i]
+        has_clocks(between) && is_partner(b, scene) ? put!(partners, UInt64(scene.partner), i) : put!(named, scene.name, i)
     end
     foreach(scene -> (scene.place_between = 0), a.scenes)
     foreach(scene -> (scene.place_between = 0), b.scenes)
@@ -127,7 +149,7 @@ function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At
         k == 0 || (b.scenes[k].place_between = place)
         return nothing
     end
-    partner(k) = find(named, b.scenes[k].name)
+    partner(k) = (i = find(partners, UInt64(k)); i == 0 ? find(named, b.scenes[k].name) : i)
     ## Where each scene of the first figure is in the order of the second one, or 0, and where the picture is.
     places, reach = new_list!(Int, between.region), 0
     set_all!(places, 0, length(a.scenes))
@@ -151,15 +173,17 @@ function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At
     end
     for (n, (i, k)) in enumerate(between.scenes)
         scene, from = figure.scenes[n], k == 0 ? a.scenes[i] : b.scenes[k]
-        scene.exists = true
-        scene.name = from.name
+        copy_start!(scene, from)
         scene.parent = from.parent == 0 ? 0 : (k == 0 ? a : b).scenes[from.parent].place_between
-        scene.clear = from.clear
-        scene.visible = from.visible || (i != 0 && a.scenes[i].visible)
+        ## A scene that has left its transition and is gone has nothing to show.
+        scene.visible = rests(between, scene) ? k != 0 && from.visible : from.visible || i != 0 && a.scenes[i].visible
     end
     return nothing
 end
 
+# Whether the figure still has a kept scene or plot, in the same transition.
+is_partner(b::At{Figure}, scene::At{Scene}) = scene.partner != 0 && b.scenes[scene.partner].exists && b.scenes[scene.partner].clock == scene.clock
+is_partner(b::At{Figure}, plot::At{Plot}) = 0 < plot.partner <= length(b.plots) && (other = b.plots[plot.partner]; is_visible(b, other) && other.clock == plot.clock)
 is_visible(figure::At{Figure}, plot::At{Plot}) = plot.exists && plot.visible && figure.scenes[plot.scene].visible
 
 function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
@@ -167,12 +191,27 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
     set_all!(paired, false, length(a.plots))
     ## If a new transition stopped the one before, the first figure can have two plots with one name: one came and the other left.
     leaving = new!(between.region, Index(between.region))
+    partners = new!(between.region, Index(between.region))
     for (i, plot) in enumerate(a.plots)
-        is_visible(a, plot) && plot.name != 0 && put!(plot.leaves ? leaving : named, plot.name, i)
+        is_visible(a, plot) || continue
+        if has_clocks(between) && is_partner(b, plot)
+            put!(partners, UInt64(plot.partner), i)
+            continue
+        end
+        plot.name != 0 && put!(plot.leaves ? leaving : named, plot.name, i)
     end
     for (k, plot) in enumerate(b.plots)
         is_visible(b, plot) || continue
-        i, other = find(named, plot.name), find(leaving, plot.name)
+        if rests(between, plot)
+            add_plot!(core, between, 0, k)
+            continue
+        end
+        i, other = find(partners, UInt64(k)), 0
+        if i == 0
+            ## Names say which parts of two versions belong together. So only what changed in one transition is paired by them.
+            fitting(n) = n != 0 && has_clocks(between) && a.plots[n].clock != plot.clock ? 0 : n
+            i, other = fitting(find(named, plot.name)), fitting(find(leaving, plot.name))
+        end
         other != 0 && (i == 0 || !can_mix(core, a, a.plots[i], b, plot) && can_mix(core, a, a.plots[other], b, plot)) && (i = other)
         if i != 0 && can_mix(core, a, a.plots[i], b, plot)
             paired[i] = true
@@ -191,28 +230,36 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
     for (i, plot) in enumerate(a.plots)
         is_visible(a, plot) && !paired[i] && add_plot!(core, between, i, 0, plot.change)
     end
-    find_turns!(core, between, a, b)
-    ## Each plot of ticks needs those with the same name in the other figure.
-    came, left = new!(between.region, Index(between.region)), new!(between.region, Index(between.region))
-    for (i, k) in between.plots
-        k == 0 && has_ticks(a.plots[i]) && put!(a.plots[i].leaves ? left : came, a.plots[i].name, i)
+    for n in 1:(has_clocks(between) ? length(core.play.clocks) : 1)
+        find_turns!(core, between, a, b, has_clocks(between) ? core.play.clocks[n].number : 0)
     end
+    ## Each plot of ticks needs the same one in the other figure, or those with the same name.
     for (n, (i, k)) in enumerate(between.plots)
-        i == 0 && has_ticks(b.plots[k]) || continue
-        own = b.plots[k]
-        partner(index) = (j = find(index, own.name); j != 0 && have_one_axis(a.plots[j].ticks, own.ticks) ? j : 0)
-        partners = (partner(came), partner(left))
-        partners == (0, 0) && continue
-        for (m, (j, l)) in enumerate(between.plots)
-            l == 0 && (j == partners[1] || j == partners[2]) && move_ticks!(core, between, m, a.plots[j], (own.ticks, At{Ticks}(0)), true)
+        i == 0 && has_ticks(b.plots[k]) && !rests(between, between.figure.plots[n]) || continue
+        own, same = b.plots[k], find(partners, UInt64(k))
+        ## The names in the first figure are those from before the last messages.
+        name = same == 0 ? own.name : a.plots[same].name
+        pair = (0, 0)
+        for (j, l) in between.plots
+            l == 0 || continue
+            other = a.plots[j]
+            has_ticks(other) && !(has_clocks(between) && other.clock != own.clock) && have_one_axis(other.ticks, own.ticks) || continue
+            if j != same
+                other.name == name && !(has_clocks(between) && is_partner(b, other)) && (other.leaves || same == 0) || continue
+            end
+            pair = j != same && other.leaves ? (pair[1], j) : (j, pair[2])
         end
-        first, second = partners[1] == 0 ? (partners[2], 0) : partners
+        pair == (0, 0) && continue
+        for (m, (j, l)) in enumerate(between.plots)
+            l == 0 && (j == pair[1] || j == pair[2]) && move_ticks!(core, between, m, a.plots[j], (own.ticks, At{Ticks}(0)), true)
+        end
+        first, second = pair[1] == 0 ? (pair[2], 0) : pair
         move_ticks!(core, between, n, own, (a.plots[first].ticks, second == 0 ? At{Ticks}(0) : a.plots[second].ticks), false)
     end
     ## The ticks of an axis that only one figure has stay in their places.
     for (n, (i, k)) in enumerate(between.plots)
         own = i == 0 ? b.plots[k] : a.plots[i]
-        (i == 0 || k == 0) && has_ticks(own) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, (own.ticks, At{Ticks}(0)), k == 0, true)
+        (i == 0 || k == 0) && has_ticks(own) && !rests(between, between.figure.plots[n]) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, (own.ticks, At{Ticks}(0)), k == 0, true)
     end
     return nothing
 end
@@ -221,39 +268,47 @@ end
 
 # Find the plots that fade in turns, by blocks of the figure: the parts of a block, such as the frame and the title of an axis, go with its data. Two
 # blocks are in each other's way if their data areas overlap and one has data that fades out while the other has data that fades in. They
-# can be one and the same block.
-function find_turns!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
+# can be one and the same block. Only plots with the same `clock` take turns. Whether one does stays so until its transition ends, although another
+# transition may take the other plots away.
+function find_turns!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure}, clock::Int)
     figure = between.figure
     blocks, places = new_list!(Int, between.region), new_list!(NTuple{4, Float32}, between.region)
-    ## Whether data of a block fades out, fades in, and whether the block takes turns.
-    leaves, comes, turns = new_list!(Bool, between.region), new_list!(Bool, between.region), new_list!(Bool, between.region)
-    foreach(list -> set_all!(list, false, length(figure.scenes)), (leaves, comes, turns))
-    for n in 1:length(figure.scenes)
-        push!(blocks, block_of(figure, n))
-        push!(places, NOWHERE)
-    end
+    ## What each block does, as bits: `LEAVES`, `COMES` and `TURNS_TAKEN`.
+    acts = new_list!(Int, between.region)
+    set_all!(acts, 0, length(figure.scenes))
+    set_all!(places, NOWHERE, length(figure.scenes))
     for (n, (i, k)) in enumerate(between.scenes)
-        blocks[n] == n || (places[blocks[n]] = around(places[blocks[n]], (k == 0 ? a.scenes[i] : b.scenes[k]).shown))
+        block = block_of(figure, n)
+        push!(blocks, block)
+        block == n || (places[block] = around(places[block], (k == 0 ? a.scenes[i] : b.scenes[k]).shown))
     end
     for (n, (i, k)) in enumerate(between.plots)
         plot = figure.plots[n]
         block = blocks[plot.scene]
         ## A block with a scene for its data has only its own parts, such as a frame, outside of that.
-        fades_by_default(plot, i, k) && !has_ticks(i == 0 ? b.plots[k] : a.plots[i]) && (block != plot.scene || places[block] == NOWHERE) || continue
-        (k == 0 ? leaves : comes)[block] = true
+        plot.clock == clock && fades_by_default(plot, i, k) && !has_ticks(i == 0 ? b.plots[k] : a.plots[i]) && (block != plot.scene || places[block] == NOWHERE) || continue
+        acts[block] |= k == 0 ? LEAVES : COMES
     end
     for (n, (i, k)) in enumerate(between.scenes)
         places[n] == NOWHERE && (places[n] = (k == 0 ? a.scenes[i] : b.scenes[k]).shown)
     end
     for i in 1:length(blocks), k in 1:length(blocks)
-        leaves[i] && comes[k] && are_overlapping(places[i], places[k]) && (turns[i] = turns[k] = true)
+        acts[i] & LEAVES != 0 && acts[k] & COMES != 0 && are_overlapping(places[i], places[k]) || continue
+        acts[i] |= TURNS_TAKEN
+        acts[k] |= TURNS_TAKEN
     end
     for (n, (i, k)) in enumerate(between.plots)
         plot = figure.plots[n]
-        plot.takes_turns = turns[blocks[plot.scene]] && fades_by_default(plot, i, k)
+        plot.clock == clock || continue
+        own = k == 0 ? a.plots[i] : b.plots[k]
+        is_known = has_clocks(between) && own.turns != 0
+        plot.takes_turns = is_known ? own.turns == 2 : acts[blocks[plot.scene]] & TURNS_TAKEN != 0 && fades_by_default(plot, i, k)
+        own.turns = plot.takes_turns ? 2 : 1
     end
     return nothing
 end
+# What a block does in a transition: data of it fades out, data of it fades in, and it takes turns with another block or with itself.
+const LEAVES, COMES, TURNS_TAKEN = 1, 2, 4
 const NOWHERE = (0.0f0, 0.0f0, 0.0f0, 0.0f0)
 
 # Whether only one figure has the plot, and no function of the user moves or colors it on the way.
@@ -325,7 +380,7 @@ function can_mix(core::At{Core}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::A
         array = has_array(p, roles.color) ? a.arrays[p.arrays[roles.color]] : b.arrays[q.arrays[roles.color]]
         (array.source.element == BYTES && array.dims == 1) || return false
     end
-    return has_one_place(a, p) && has_one_place(b, q) || value_of(p, kind, roles.space) == value_of(q, kind, roles.space)
+    return have_one_place(core, core.between, a, p, b, q) || value_of(p, kind, roles.space) == value_of(q, kind, roles.space)
 end
 
 # Whether an attribute that can't be mixed is the same in both plots.
@@ -342,12 +397,14 @@ end
 # Whether the places of the plot's points in the picture can be computed before they are mixed. That keeps each point on a
 # straight path, also when both figures measure in different units. A camera with perspective, a clip plane, a marker that
 # follows the plot's own transformation, and light need the places in the units of the plot.
-function has_one_place(figure::At{Figure}, plot::At{Plot})
+function has_one_place(scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     (kind.pieces in (EACH_PLACE, ONE_BOX) || value_of(plot, kind, kind.roles.shading) > 0) && return false
-    m = camera(figure.scenes[plot.scene], unsafe_trunc(Int, value_of(plot, kind, kind.roles.space)))
+    m = camera(scene, unsafe_trunc(Int, value_of(plot, kind, kind.roles.space)))
     return !has_perspective(m) && !has_array(plot, kind.roles.clip_planes) && value_of(plot, kind, kind.roles.transform_marker) == 0
 end
+have_one_place(core::At{Core}, between::At{Between}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot}) =
+    has_one_place(scene_at(core, between, a.scenes[p.scene].place_between, 1), p) && has_one_place(scene_at(core, between, b.scenes[q.scene].place_between, 2), q)
 
 # Add the plot between plot `i` of the first figure and plot `k` of the second one. One of them is 0 if the plot appears or
 # disappears, by `change`.
@@ -357,22 +414,25 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot = new_plot!(core, figure.region, from.kind)
     push!(figure.plots, plot)
     push!(between.plots, (i, k))
+    copy_start!(plot, from)
     plot.scene = (k == 0 ? a : b).scenes[from.scene].place_between
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
-    plot.overdraw, plot.transparency, plot.fxaa, plot.saves_edges, plot.msaa = from.overdraw, from.transparency, from.fxaa, from.saves_edges, from.msaa
-    plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
-    plot.plane = from.plane
-    ## For a new transition that begins at a moment of this one.
-    plot.name, plot.letters, plot.strings, plot.change = from.name, from.letters, from.strings, k == 0 || i == 0 ? change : from.change
+    plot.opaque = rests(between, plot) ? from.opaque : i != 0 && k != 0 && from.opaque && a.plots[i].opaque
+    (i == 0 || k == 0) && (plot.change = change)
     plot.is_flat = from.is_flat && (i == 0 || k == 0 || are_level(a, a.plots[i], b, from))
     for n in 1:length(plot.values)
         plot.values[n] = from.values[n]
     end
     kind = KINDS[plot.kind]
+    if rests(between, plot)
+        copy_painter!(plot.painter, from.painter)
+        for n in 1:length(plot.arrays)
+            from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, b.arrays[from.arrays[n]]))
+        end
+        return nothing
+    end
     take_painter!(plot, from)
-    ## For a new transition that begins at a moment of this one.
-    copy_step!(plot.step, from.step)
     if i == 0 || k == 0
         for n in 1:length(plot.arrays)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, (k == 0 ? a : b).arrays[from.arrays[n]]))
@@ -384,7 +444,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
         return nothing
     end
     first, roles = a.plots[i], kind.roles
-    in_picture = has_one_place(a, first) && has_one_place(b, from)
+    in_picture = have_one_place(core, between, a, first, b, from)
     for n in 1:length(plot.arrays)
         first.arrays[n] == from.arrays[n] == 0 && continue
         if n in (roles.faces, roles.pattern, roles.outline, roles.outlines, roles.triangles, roles.clip_planes)
@@ -400,9 +460,9 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     return nothing
 end
 
-# Whether a text can turn into another one: both have as many strings, and the array `strings` that the shader
+# Whether a text can turn into another one: all of the first one shows, both have as many strings, and the array `strings` that the shader
 # needs. A shader can read eight arrays, and those of the two texts leave no room for clip planes.
-can_melt(p::At{Plot}, q::At{Plot}) = p.kind == q.kind && p.strings == q.strings && has_strings(p) && has_strings(q) && !is_clipped(p) && !is_clipped(q)
+can_melt(p::At{Plot}, q::At{Plot}) = p.kind == q.kind && value_of(p, KINDS[p.kind], KINDS[p.kind].roles.presence) == 1 && p.strings == q.strings && has_strings(p) && has_strings(q) && !is_clipped(p) && !is_clipped(q)
 has_strings(plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.strings)
 is_clipped(plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.clip_planes)
 
@@ -413,7 +473,7 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
     push!(figure.plots, plot)
     push!(between.plots, (i, k))
     plot.scene, plot.order, plot.overdraw, plot.strings = b.scenes[second.scene].place_between, 2second.order, second.overdraw, second.strings
-    plot.name = second.name
+    plot.name, plot.clock, plot.change = second.name, second.clock, second.change
     plot.is_flat, plot.plane = are_level(a, first, b, second), second.plane
     take_painter!(plot, second)
     from = KINDS[second.kind]
@@ -485,7 +545,7 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     array = new_array!(core, between, source, size, other.dims)
     features = source.element == BYTES ? SECOND : plot == 0 ? Features(0) : FIRST
     mix = Mix(new_id!(core), new_id!(core), mix_pipeline!(core, features), (length(one), length(other), length(array)),
-        (one.source.width, other.source.width, source.width), plot, (one, other, array), one.made + other.made)
+        (one.source.width, other.source.width, source.width), plot, length(between.figure.plots), (one, other, array), one.made + other.made)
     push!(between.mixes, mix)
     push!(between.buffers, mix.uniform)
     push!(between.groups, mix.group)
@@ -512,7 +572,7 @@ function mix_pipeline!(core::At{Core}, features::Features)
     return id
 end
 
-function mix_arrays!(core::At{Core}, between::At{Between}, moment::Float32)
+function mix_arrays!(core::At{Core}, between::At{Between})
     isempty(between.mixes) && isempty(between.steps) && return nothing
     list, numbers = core.commands, core.numbers
     whole_number(value) = push!(numbers, reinterpret(Float32, value % UInt32))
@@ -520,19 +580,19 @@ function mix_arrays!(core::At{Core}, between::At{Between}, moment::Float32)
         ## An animation gives an array another buffer with each step.
         made = mix.arrays[1].made + mix.arrays[2].made
         if made != mix.made
-            between.mixes[n] = Mix(mix.uniform, mix.group, mix.pipeline, mix.counts, mix.widths, mix.plot, mix.arrays, made)
+            between.mixes[n] = Mix(mix.uniform, mix.group, mix.pipeline, mix.counts, mix.widths, mix.plot, mix.owner, mix.arrays, made)
             group_mix!(core, mix)
         end
         empty!(numbers)
         for state in 1:2
             append_matrix!(numbers, mix.plot == 0 ? NO_CHANGE : to_picture(core, between, mix.plot, state))
         end
-        push!(numbers, moment)
+        push!(numbers, moment_of(core, between, between.figure.plots[mix.owner]))
         foreach(whole_number, mix.counts)
         foreach(whole_number, mix.widths)
         write!(list, mix.uniform, 0, numbers)
     end
-    foreach(n -> prepare_step!(core, between, n, moment), 1:length(between.steps))
+    foreach(n -> prepare_step!(core, between, n), 1:length(between.steps))
     compute!(list)
     foreach(mix -> dispatch!(list, mix.pipeline, mix.group, cld(mix.counts[3], 256)), between.mixes)
     for step in between.steps
@@ -627,12 +687,12 @@ end
 part_of(between::At{Between}, added::StepBetween, k::Int, which::Int) = between.parts[added.start + 3(k - 1) + which - 1]
 
 # Give a step what it needs for a moment.
-function prepare_step!(core::At{Core}, between::At{Between}, number::Int, moment::Float32)
+function prepare_step!(core::At{Core}, between::At{Between}, number::Int)
     added = between.steps[number]
     step, list, numbers = step_of(core, between, added), core.commands, empty!(core.numbers)
     foreach(state -> append_matrix!(numbers, to_picture(core, between, added.plot, state)), 1:2)
     whole_number(value) = push!(numbers, reinterpret(Float32, value % UInt32))
-    push!(numbers, moment)
+    push!(numbers, moment_of(core, between, between.figure.plots[added.plot]))
     whole_number(added.count)
     made = 0
     for k in 1:STEP_ATTRIBUTES, which in 1:2
@@ -662,13 +722,9 @@ end
 # there, so it moves with its axis.
 function to_picture(core::At{Core}, between::At{Between}, number::Int, state::Int)
     first, second = between.plots[number]
-    a, b = state_of(core, between.first), state_of(core, between.second)
     in_first = second == 0 || first != 0 && state == 1
-    own = in_first ? a.plots[first] : b.plots[second]
-    (first == 0 || second == 0) || return plot_to_picture((state == 1 ? a : b).scenes[own.scene], own)
-    i, k = between.scenes[between.figure.plots[number].scene]
-    scene = state == 1 ? (i == 0 ? b.scenes[k] : a.scenes[i]) : (k == 0 ? a.scenes[i] : b.scenes[k])
-    return plot_to_picture(scene, own)
+    own = in_first ? state_of(core, between.first).plots[first] : state_of(core, between.second).plots[second]
+    return plot_to_picture(scene_around(core, between, between.figure.plots[number], state), own)
 end
 
 # ## The values at a moment
@@ -681,10 +737,9 @@ end
     return nothing
 end
 
-function mix_scenes!(core::At{Core}, between::At{Between}, moment::Float32)
-    a, b = state_of(core, between.first), state_of(core, between.second)
-    for (scene, (i, k)) in zip(between.figure.scenes, between.scenes)
-        one, other = i == 0 ? b.scenes[k] : a.scenes[i], k == 0 ? a.scenes[i] : b.scenes[k]
+function mix_scenes!(core::At{Core}, between::At{Between})
+    for (n, scene) in enumerate(between.figure.scenes)
+        one, other, moment = scene_at(core, between, n, 1), scene_at(core, between, n, 2), moment_of(core, between, scene)
         mix!(numbers_of(scene), numbers_of(one), numbers_of(other), SCENE_NUMBERS, moment)
         mix_lights!(scene.lights, one.lights, other.lights, moment)
         scene.changed = true
@@ -701,13 +756,20 @@ function mix_lights!(lights::List{Float32}, one::List{Float32}, other::List{Floa
     return nothing
 end
 
-function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
+function mix_plots!(core::At{Core}, between::At{Between})
     a, b = state_of(core, between.first), state_of(core, between.second)
     for (n, (i, k)) in enumerate(between.plots)
         plot = between.figure.plots[n]
         kind = KINDS[plot.kind]
         roles = kind.roles
         plot.changed = true
+        if rests(between, plot)
+            plot.height = b.plots[k].height
+            copy_list!(plot.painter.parameters, b.plots[k].painter.parameters)
+            plot.painter.began = b.plots[k].painter.began
+            continue
+        end
+        moment = moment_of(core, between, plot)
         plot.moment < 0 || (plot.moment = moment)
         has_painter(plot) && copy_list!(plot.painter.parameters, painter_between(k == 0 ? a.plots[i] : b.plots[k]).parameters)
         presence = 4 * place(kind, roles.presence) + 1
@@ -720,11 +782,12 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             else
                 plot.values[presence] = opacity(share, plot.takes_turns) * own.values[presence]
             end
+            scene = scene_around(core, between, plot, k == 0 ? 1 : 2)
             if moves_by_step(own, kind)
                 are_in_picture!(plot, kind)
-                plot.plane = plane_in_picture(k == 0 ? a : b, own)
-            elseif turns_around(core, between, plot) && has_one_place(k == 0 ? a : b, own)
-                stay_in_picture!(plot, own, kind, k == 0 ? a : b)
+                plot.plane = plane_in_picture(scene, own)
+            elseif turns_around(core, between, plot) && has_one_place(scene, own)
+                stay_in_picture!(plot, own, kind, scene)
             end
             continue
         end
@@ -735,12 +798,12 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             continue
         end
         mix!(place_of(plot.values, 1), place_of(one.values, 1), place_of(other.values, 1), length(plot.values), moment)
-        if moves_by_step(other, kind) || has_one_place(a, one) && has_one_place(b, other)
+        if moves_by_step(other, kind) || have_one_place(core, between, a, one, b, other)
             are_in_picture!(plot, kind)
-            plot.plane = plane_in_picture(b, other)
+            plot.plane = plane_in_picture(b.scenes[other.scene], other)
         end
     end
-    foreach(ticks -> move_ticks!(core, between, ticks, moment), between.ticks)
+    foreach(ticks -> move_ticks!(core, between, ticks, moment_of(core, between, between.figure.plots[ticks.plot])), between.ticks)
     between.figure.sorted = false
     return nothing
 end
@@ -748,14 +811,14 @@ end
 # Whether a step computes the points of a plot.
 moves_by_step(plot::At{Plot}, kind::At{<:Kind}) = plot.step.pipeline != 0 && !has_ticks(plot) && writes(plot.step, kind.roles.position)
 # The plane of a flat plot, with its height as a place in the picture. The points of a plot between two figures can be places in the picture already.
-function plane_in_picture(figure::At{Figure}, plot::At{Plot})
-    m = plot_to_picture(figure.scenes[plot.scene], plot)
+function plane_in_picture(scene::At{Scene}, plot::At{Plot})
+    m = plot_to_picture(scene, plot)
     return (Float32(m[11] * plot.plane[1] + m[15]), plot.plane[2])
 end
 # Whether two plots lie in the same plane.
 function are_level(a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot})
     p.is_flat && q.is_flat || return false
-    one, other = plane_in_picture(a, p), plane_in_picture(b, q)
+    one, other = plane_in_picture(a.scenes[p.scene], p), plane_in_picture(b.scenes[q.scene], q)
     return abs(one[1] - other[1]) <= 1.0f-5 && one[2] == other[2]
 end
 # The points of `plot` are places in the picture already.
@@ -771,15 +834,12 @@ end
 # Whether an axis between the two figures turns around, as from longitudes that grow to the left to values that grow to the right. Then the
 # camera between them shows the axis from its other side, and halfway all of it at one place.
 function turns_around(core::At{Core}, between::At{Between}, plot::At{Plot})
-    i, k = between.scenes[plot.scene]
-    (i == 0 || k == 0) && return false
-    one = camera(state_of(core, between.first).scenes[i], 0)
-    other = camera(state_of(core, between.second).scenes[k], 0)
+    one, other = camera(scene_around(core, between, plot, 1), 0), camera(scene_around(core, between, plot, 2), 0)
     return one[1] * other[1] < 0 || one[6] * other[6] < 0
 end
 # Keep `plot`, which only one figure has, where it is in the picture of that figure.
-function stay_in_picture!(plot::At{Plot}, own::At{Plot}, kind::At{<:Kind}, figure::At{Figure})
-    m, first = plot_to_picture(figure.scenes[own.scene], own), 4 * place(kind, kind.roles.model)
+function stay_in_picture!(plot::At{Plot}, own::At{Plot}, kind::At{<:Kind}, scene::At{Scene})
+    m, first = plot_to_picture(scene, own), 4 * place(kind, kind.roles.model)
     for n in 1:16
         plot.values[first + n] = Float32(m[n])
     end

@@ -174,7 +174,7 @@ mutable struct Screen <: Makie.MakieScreen
     is_new::Bool
     # The time of the last change of the figure and of the last input.
     changed::Float64
-    # When the screen got its figure, and when the last transition ends: see `play!`.
+    # When the screen got its figure, and when the last of its transitions ends, at the latest: see `play!`.
     shown::Float64
     plays_until::Float64
     open::Bool
@@ -604,8 +604,17 @@ end
 fade, other texts melt, and all else fades. `shader` can also be a single [`Transition`](@ref) for all plots, such as `Shaders.Fade`.
 
 The function returns the result of `change!` at once. The library plays the transition with its own thread, so it runs at the full rate of the screen
-also while Julia computes. For Makie, the figure is the new one from the start: a click finds what is coming. What changes meanwhile, for example
-because the user zooms, moves the end of the transition, and another `play!` goes on from what shows at that moment.
+also while Julia computes. For Makie, the figure is the new one from the start: a click finds what is coming.
+
+Several transitions can play at once. Each moves only the plots and axes that its `change!` changes, in its own time:
+
+```julia
+play!(() -> points[] = next_points, fig; duration = 2)
+play!(() -> ax.title = "Next points", fig, Shader(Makie.Text => Shaders.Melt); duration = 0.5)
+```
+
+If a later `play!` changes a plot that is still moving, this plot goes on from where it is, in the time of the later one. A change without `play!`, for
+example when the user zooms, shows at once. If it changes a plot or an axis that is moving, it moves the end of that transition instead.
 
 In a video, the transition takes `duration` seconds of the video, however long each frame takes to draw:
 
@@ -633,12 +642,15 @@ function play!(change!, figure, shader = Shader(); duration::Real = 1, ease = id
     end
     ## The windows wait until the change is complete.
     return @lock FIGURE_LOCK begin
+        ## This also tells them about an earlier transition that no frame shows yet.
+        foreach(tell_names!, screens)
         ## The plots that disappear need their transitions too. Besides, a function that can't run fails before the figure changes.
         set_transitions!(figure, shader)
-        foreach(tell_names!, screens)
         result = change!()
         set_transitions!(figure, shader)
         foreach(screen -> play_next!(screen, duration, ease), screens)
+        ## So what Julia changes after this `play!`, even before the next frame, is no part of the transition.
+        foreach(tell_library!, screens)
         result
     end
 end
@@ -679,7 +691,7 @@ name_all!(screen::Screen) = (screen.description.transitions = true; empty!(scree
 tell_names!(screen::Screen) = (name_all!(screen); tell_library!(screen))
 function play_next!(screen::Screen, duration, ease)
     name_all!(screen)
-    screen.plays_until = now(screen) + duration
+    screen.plays_until = max(screen.plays_until, now(screen) + duration)
     screen.description.play = (duration, Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)], isnothing(screen.video_time) ? 0 : 1)
     mark!(screen.description)
     return

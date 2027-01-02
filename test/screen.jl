@@ -396,12 +396,12 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             display(slower)
             @test eventually(() -> slower.time[] > 0 && own.plays_until > time() + 30)
             Grafico.seek!(slower, 30)
-            @test own.plays_until <= time()
-            @test eventually(() -> (Desktop.look_up!(own.window); own.window.is_drawn && own.window.rests))
+            @test eventually(() -> (Desktop.look_up!(own.window); own.window.is_drawn && own.window.rests)) && own.plays_until > time()
+            ends = own.plays_until
             ## From between two plots, Julia plays it on.
             display(slower)
             @test eventually(() -> slower.time[] > 30)
-            @test own.plays_until <= time() && !own.window.has_failed
+            @test own.plays_until == ends && !own.window.has_failed
             Grafico.seek!(slower, 60)
             close(own)
         end
@@ -611,6 +611,27 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         WgpuMakie.play!(() -> dot[1] = [Point2f(20, 50)], fig; duration = 0.2)
         @test [place_in_frame() for _ in 1:3] ≈ [80, 50, 20] atol = 2
         shows && close(screen)
+    end
+
+    @testset "Two transitions that start one after the other play together in a video" begin
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; camera = campixel!)
+        low, high = (scatter!(scene, [Point2f(20, y)]; color = :red, marker = :rect, markersize = 10) for y in (25, 75))
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        function places_in_frame()
+            picture = Makie.colorbuffer(video.screen, Makie.GLNative)
+            recordframe!(video)
+            return [(row = picture[:, y]; sum(findall(is_red, row)) / count(is_red, row) - 0.5) for y in (25, 75)]
+        end
+        recordframe!(video)
+        WgpuMakie.play!(() -> low[1] = [Point2f(80, 25)], fig; duration = 0.3)
+        WgpuMakie.play!(() -> high[1] = [Point2f(80, 75)], fig; duration = 0.2)
+        @test [places_in_frame() for _ in 1:5] ≈ [[20, 20], [40, 50], [60, 80], [80, 80], [80, 80]] atol = 2
+
+        ## What changes after `play!` shows at once, even if no frame came between the two.
+        WgpuMakie.play!(() -> low[1] = [Point2f(20, 25)], fig; duration = 0.3)
+        high[1] = [Point2f(50, 75)]
+        @test [places_in_frame() for _ in 1:2] ≈ [[80, 50], [60, 50]] atol = 2
     end
 
     @testset "The ticks of an axis move with its limits in a video" begin
