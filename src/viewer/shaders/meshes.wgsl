@@ -37,7 +37,7 @@ struct Corner {
   //#if EDGES
   //#if BALL
   //#else
-  @location(4) @interpolate(linear) near: vec3f,
+  @location(4) @interpolate(perspective) near: vec3f,
   //#end
   //#end
   //#if ORDERED

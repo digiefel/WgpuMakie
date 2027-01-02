@@ -30,7 +30,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         colors(; options...) = (save(file, fig; options...); length(unique(Makie.FileIO.load(file))))
         file = tempname() * ".png"
         @test colors() > 2
-        @test colors(; fxaa = false) == 2
+        @test colors(; gbaa = false, fxaa = false) == 2
         @test colors() > 2
     end
 

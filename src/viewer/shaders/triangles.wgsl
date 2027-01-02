@@ -18,7 +18,7 @@ struct Corner {
   //#end
   //#if EDGES
   // How near the pixel is to each corner, from 0 at the side across to 1.
-  @location(5) @interpolate(linear) near: vec3f,
+  @location(5) @interpolate(perspective) near: vec3f,
   //#end
 }
 
