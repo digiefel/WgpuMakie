@@ -267,7 +267,8 @@ function film(file,draw,times,options)
 end
 
 # The quality is from 0 to 100. Above 25 these thin lines look the same, and the file grows.
-const WEBP = `-vf scale=$W:$H:flags=lanczos -c:v libwebp_anim -quality 25 -compression_level 4 -loop 0`
+# `libwebp` saves each frame whole. `libwebp_anim` skips pixels that change little from one frame to the next, so remains of a text that fades out would stay.
+const WEBP = `-vf scale=$W:$H:flags=lanczos -c:v libwebp -quality 25 -compression_level 4 -loop 0`
 function batch()
     cloud=particles()
     times=(0:round(Int,SECONDS*FPS)-1)./FPS
