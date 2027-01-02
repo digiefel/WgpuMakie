@@ -276,6 +276,7 @@ function numbers_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
 end
 # One number for both. If it changes, the pixels need a new buffer.
 shape_of((width, height)) = width << 24 + height
+shape_of(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = shape_of(pixels_of(core, scene)) + cell_side(core, scene, plot) << 50
 # How many tiles these have along each side, and how many pixels a tile has there, as in `pixels.wgsl`.
 pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (width ÷ TILE_SIDE, height ÷ TILE_SIDE))
 const TILE_SIDE = 16
@@ -286,6 +287,15 @@ const TILE_SIDE = 16
     size, scale = 4 * place(kind, kind.roles.size), 4 * place(kind, kind.roles.scale)
     share = core.px / abs(m[16]) / 2
     return (share * scene.area[3] * abs(plot.values[size + 1] * plot.values[scale + 1] * m[1]), share * scene.area[4] * abs(plot.values[size + 2] * plot.values[scale + 2] * m[6]))
+end
+
+# The side of the cells of `pixels.wgsl` in pixels: the largest that every marker covers one whole, wherever it lies. The centers of the pixels of such a cell lie at
+# most (side - 0.5) * sqrt(2) from the center of the marker.
+@noinline function cell_side(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    plot.way == COVERED_AS_PIXELS || return 0
+    sides = sides_of(core, scene, plot)
+    radius = min(sides[1], sides[2]) * value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.filled) / 2
+    return radius >= 10.61 ? 8 : radius >= 4.96 ? 4 : radius >= 2.13 ? 2 : 1
 end
 
 # The limit above for markers or a line in space.
@@ -424,7 +434,7 @@ end
         way in (SHAPED_AS_PIXELS, COVERED_AS_PIXELS) && !layers && (way = ALL_PIECES)
         way == SMALL_AS_PIXELS && !layers && looks_along_axis(scene, plot) && (way = ALL_PIECES)
         if way != ALL_PIECES
-            plot.changed |= plot.selection.pixels != shape_of(pixels_of(core, scene))
+            plot.changed |= plot.selection.pixels != shape_of(core, scene, plot)
         else
             way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
@@ -472,13 +482,14 @@ end
             end
             ## The holder comes first here. If it gets a new buffer, the others have to read that one.
             first = figure.plots[holder]
-            plot.selection.is_outdated |= holder != plot.holder || first.selection.is_outdated || first.selection.count != count_pieces(core, first) || first.selection.pixels != shape_of(pixels_of(core, scene))
+            plot.selection.is_outdated |= holder != plot.holder || first.selection.is_outdated || count_pieces(core, first) > first.selection.capacity || first.selection.pixels != shape_of(core, scene, first)
             plot.changed |= plot.selection.is_outdated
             plot.holder = holder
             count = count_pieces(core, plot)
             for (at, number) in enumerate((before >> 16, before & 0xffff, count >> 16, count & 0xffff))
                 set_value!(plot, KINDS[plot.kind].roles.before, at, Float32(number))
             end
+            plot.way == COVERED_AS_PIXELS && set_value!(plot, KINDS[plot.kind].roles.before, 1, Float32(cell_side(core, scene, plot)))
             before += count
         end
         ## If a plot disappears, the markers that it has hidden have to be written again.
@@ -741,7 +752,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list = core.commands
     scene = core.figure.scenes[plot.scene]
-    pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
+    pixels = is_as_pixels(plot) ? shape_of(core, scene, plot) : 0
     layout = selection_layout(core, plot, selection, pixels)
     is_line = (layout & LAYOUT_LINE) != 0
     dense_line = (layout & LAYOUT_DENSE) != 0

@@ -112,12 +112,7 @@ fn center_at(piece: u32) -> vec2f {
 //
 // The cells begin `pixels`, the tiles come after half as many numbers as there are pixels, and the second half has the pixels of the centers. Of two markers
 // with their centers in one pixel, the older one shows less than a pixel at its edge.
-fn cell_side() -> i32 {
-  let radii = radii_of();
-  let radius = min(radii.x, radii.y);
-  // A cell of n x n pixels is covered whole if the centers of its pixels are, which lie at most (n - 0.5) * sqrt(2) from the center of the marker.
-  return select(select(select(1, 2, radius >= 2.13), 4, radius >= 4.96), 8, radius >= 10.61);
-}
+fn cell_side() -> i32 { return i32(plot.before.x); }
 fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
 fn index_in(place: vec2u, side: i32) -> u32 {
   let width = grid_size().x / u32(side);
