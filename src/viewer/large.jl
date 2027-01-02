@@ -416,7 +416,7 @@ end
         plot.way, plot.has_layers, plot.dense_mode = way, layers, dense_mode
         is_as_pixels(plot) || (plot.holder = 0)
         in_parts_now |= way == IN_PARTS || is_dense_line(plot)
-        keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
+        keeps_nearest = way == IN_PARTS && !is_sorted(plot) && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         has_selection(plot) && !is_as_pixels(plot) && (plot.changed |= selection_layout(core, plot, plot.selection, 0) != plot.selection.layout)
@@ -818,7 +818,7 @@ test_features(core::At{Core}, plot::At{Plot}, features::Features) =
 schedule_features(selection::At{Selection}) = is_scheduled(selection) ? SCHEDULE : Features(0)
 drops_features(selection::At{Selection}, tests::Features) = tests | DROPS | schedule_features(selection)
 visibility_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(core, plot, tests) | schedule_features(plot.selection)
-sort_features(selection::At{Selection}) = TESTS | SORTS | schedule_features(selection)
+sort_features(selection::At{Selection}) = TESTS | SORTS | MIXES | schedule_features(selection)
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = visibility_features(core, plot, tests) | FINDS | features_of(core, plot) & VALUES
 
 # A box can reject a whole group only if all pieces have a known reach. Otherwise keep testing each piece as usual.
@@ -1308,6 +1308,12 @@ end
         features = SCHEDULE_RANGE | TESTS | BLOCKS
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.cull_group, 1)
     end
+    for plot in figure.plots
+        plot.exists && is_drawn_sorted(plot) && is_drawn(core, figure.scenes[plot.scene], plot) || continue
+        started || compute!(list)
+        started = true
+        sort_visible!(core, plot, KINDS[plot.kind])
+    end
     return nothing
 end
 
@@ -1370,7 +1376,7 @@ end
         for k in scene.plots
             plot = figure.plots[k]
             is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
-            if plot.way == IN_PARTS
+            if plot.way == IN_PARTS && !is_sorted(plot)
                 push!(parts, k)
                 scene_idx == 0 && (scene_idx = i)
             elseif is_dense_3d_line(plot)
@@ -1413,6 +1419,8 @@ end
 
 # Whether the visible markers are drawn in the order of their places on the screen. In 3D two of them can have the same depth, and then the
 # later one of the plot has to stay on top. The colors of a plot with `transparency = true` are summed up, and the sum depends a little on the order.
+# TRIAL: such a plot is not tested. All its markers are sorted before the drawing, and drawn once, the newest first.
+is_drawn_sorted(plot::At{Plot}) = plot.way == IN_PARTS && is_sorted(plot)
 is_sorted(plot::At{Plot}) = plot.has_layers && !plot.transparency && KINDS[plot.kind].pieces == EACH_POINT
 @noinline function dispatch_blocks!(list, pipeline::UInt32, group::UInt32, selection::At{Selection})
     is_scheduled(selection) ? dispatch_indirect!(list, pipeline, group, selection.lists[2]) :

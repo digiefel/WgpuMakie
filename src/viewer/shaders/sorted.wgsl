@@ -55,6 +55,28 @@ const sorting_step = PLACE;
 const sorting_step = COUNT;
 //#end
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
+  // TRIAL: all pieces, from the last one on.
+  //#if MIXES
+  //#if SCHEDULE
+  if (id.x >= schedule[0]) { return; }
+  let group = schedule[3] + schedule[0] - 1 - id.x;
+  //#else
+  let group = (position_count() - 1) / 1024 - id.x;
+  //#end
+  let word = 32 * group + 31 - local;
+  for (var i = 0u; i < 32; i++) {
+    let piece = 32 * word + 31 - i;
+    if (piece >= position_count()) { continue; }
+    let at = position_at(piece);
+    if (!is_point(at)) { continue; }
+    let cell = cell_of(piece) + CELLS * CELLS;
+    if (sorting_step == COUNT) {
+      atomicAdd(&list[counts() + cell], 1);
+    } else {
+      atomicStore(&list[1 + atomicAdd(&list[counts() + COUNTS + cell], 1)], piece);
+    }
+  }
+  //#else
   //#if SCHEDULE
   let group = id.x + schedule[3];
   //#else
@@ -72,6 +94,7 @@ const sorting_step = COUNT;
       atomicStore(&list[1 + atomicAdd(&list[counts() + COUNTS + cell], 1)], piece);
     }
   }
+  //#end
 }
 //#else
 @compute @workgroup_size(32) fn main(@builtin(local_invocation_index) local: u32) {

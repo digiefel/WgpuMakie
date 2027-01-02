@@ -983,7 +983,7 @@ function is_in_parts(core::At{Core}, group::Group)
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            (plot.way == IN_PARTS || is_dense_3d_line(plot)) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+            (plot.way == IN_PARTS && !is_sorted(plot) || is_dense_3d_line(plot)) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
         end
     end
     return false
@@ -999,7 +999,7 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == TRANSPARENCY_PASS && return sums(plot)
     (plot.see_through || sums(plot)) && return false
     pass == OPAQUE_PASS && return true
-    pass == MISSING_PASS && return plot.way == IN_PARTS || is_dense_3d_line(plot)
+    pass == MISSING_PASS && return plot.way == IN_PARTS && !is_sorted(plot) || is_dense_3d_line(plot)
     pass == HIDING_PASS && is_dense_3d_line(plot) && return true
     return hides(core, plot) == (pass == HIDING_PASS)
 end
@@ -1099,7 +1099,7 @@ end
         end
         return nothing
     end
-    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    is_first = plot.way == WITH_FEWER_POINTS || is_drawn_sorted(plot) || pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? DRAW_VISIBLE : DRAW_MISSING
     is_first || (group = selection.rest)
