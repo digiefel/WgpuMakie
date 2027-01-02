@@ -241,7 +241,7 @@ end
             ## The stroke is round at the five outer corners, and overlaps itself at the inner one.
             stroke = 2.8 * size * strokewidth + (5pi / 4 - 1) * strokewidth^2
             ## A pixel is covered in steps of a quarter, so a side can lie a bit off.
-            @test sum(pixel -> 1 - pixel[1] / 255, picture(fig)) ≈ 0.24 * size^2 + stroke atol = 1.5
+            @test sum(pixel -> 1 - pixel[1] / 255, picture(fig; aaa = false)) ≈ 0.24 * size^2 + stroke atol = 1.5
         end
     end
 
@@ -325,7 +325,8 @@ end
         fig, scene = pixels_scene()
         places = Observable([Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, NaN, 0)])
         meshscatter!(scene, places; marker = box(-0.5, -0.5, -0.5, 1), markersize = [Vec3f(10), Vec3f(20, 40, 10), Vec3f(10)], color = [:red, :blue, :lime], shading = false)
-        viewer = TestViewer(fig)
+        ## `gbaa` mixes a corner of a rectangle with the background, because the side between its two triangles ends there.
+        viewer = TestViewer(fig; gbaa = false)
         seen = draw!(viewer, fig).picture
         @test [count_color(seen, c) for c in (:red, :blue, :lime)] == [100, 800, 0]
         places[] = [Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, 50, 0)]
@@ -941,7 +942,7 @@ end
                 lines!(scene, places[1:2]; color = (:black, 0.5))
                 cam3d!(scene; projectiontype)
                 Makie.update_cam!(scene, eye, Vec3f(0))
-                copy(picture(fig; px = 2))
+                copy(picture(fig; px = 2, gbaa = false))
             end
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(pictures...))
             @test 0 < differ < 0.01 * length(first(pictures))
@@ -1015,7 +1016,8 @@ end
     for (name, make) in figures
         @testset "$name" begin
             (whole, move_whole), (parts, move_parts) = make(), make()
-            one, other = OpenViewer(whole, typemax(Int)), OpenViewer(parts, count - 1)
+            ## With `aaa`, something shows through every line and marker, so none is hidden.
+            one, other = OpenViewer(whole, typemax(Int); aaa = false), OpenViewer(parts, count - 1; aaa = false)
             @test differences(draw!(one, whole), draw!(other, parts)) == []
             draw!(other, parts)
             visible, missing = first(count_drawn(other))
@@ -1072,7 +1074,7 @@ end
     fig = Figure(size = (300, 200))
     ax = space(fig[1, 1])
     scatter!(ax, points; color = 1:20_000, options...)
-    whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+    whole, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1000; aaa = false)
     for k in 1:6
         ## The view begins just beside a point.
         space == Axis ? limits!(ax, 1000k + 0.5, 1000k + 100, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
@@ -1593,9 +1595,11 @@ end
         plot = plot!(ax, z, (; color))
         space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
         ## Smooth edges have more colors than that of the plot and that of the background.
-        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; aaa = false, gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
         @test !mixed()
-        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(aaa = true) == (name != "mesh")
+        ## Only an opaque shape saves how far its edge is.
+        @test mixed(gbaa = true) == (color == :black)
         @test mixed(fxaa = true)
         @test mixed(msaa = true)
     end
@@ -1672,11 +1676,13 @@ end
         along, across = 200 .* reverse(sincosd(angle)), 200 .* (-sind(angle), cosd(angle))
         mesh!(scene, [Point2f(50.2, 50.3) .+ p for p in (along, .-along, .-along .+ across, along .+ across)], [1 2 3; 1 3 4]; color = :black)
         ## The exact picture: the mean of 8 x 8 pixels.
-        large = picture(fig; px = 8, fxaa = false)
+        off = (; gbaa = false, fxaa = false)
+        large = picture(fig; px = 8, off...)
         exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
         at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
         differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
-        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+        @test differs(picture(fig; off..., gbaa = true)) < differs(picture(fig; off...)) / 2
+        @test differs(picture(fig; off..., fxaa = true)) < differs(picture(fig; off...)) / 2
     end
 end
 
