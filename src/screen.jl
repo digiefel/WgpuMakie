@@ -44,7 +44,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   *analytic antialiasing*. It has no effect on triangles, such as those of `mesh!`, `surface!`, `poly!` and `band!`. It never changes the order of the points in 2D. In 3D,
   the points are sorted in each frame, so that the farther ones are drawn first, and none can be skipped because another hides it. That makes large 3D plots slow.
 - `gbaa::Bool = true`: Each pixel of an opaque shape saves where the nearest edge of the shape is, and when the frame is finished, the pixels at an edge take their
-  share of the color beside them. This is *geometry buffer antialiasing*. It works for triangles in 2D and 3D, and for the markers and 3D lines without `aaa`. The
+  share of the color beside them. This is *geometry buffer antialiasing*. It works for triangles, and for lines and markers without `aaa`. The
   outline of a curved surface has triangles thinner than a pixel, and keeps its steps there. Meshes of many millions of triangles take about twice as long.
 - `fxaa::Bool = true`: When the frame is finished, look for jagged edges in its colors and smooth them, for all shapes whose edges are not smooth yet. As in GLMakie,
   `fxaa = false` in one plot leaves out that plot.
