@@ -223,7 +223,10 @@ function plot_part(description::Description, @nospecialize(plot::Plot))
 end
 function change_part(description::Description, known::KnownPlot)
     plot = known.plot
-    values = Dict(last(plot_attributes(Description(), Makie.parent_scene(plot), plot, plot.attributes)))
+    ## The labels of ticks have one color, as in the description of the figure.
+    fresh = Description()
+    merge!(fresh.ticks, description.ticks)
+    values = Dict(last(plot_attributes(fresh, Makie.parent_scene(plot), plot, plot.attributes)))
     ## The points of a text are those of its letters.
     names = plot isa Makie.Text ? (:color,) : (:positions, :color, :linewidth)
     attributes = Dict{Symbol, Any}(name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name]))

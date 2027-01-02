@@ -251,15 +251,15 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
         end
         pair == (0, 0) && continue
         for (m, (j, l)) in enumerate(between.plots)
-            l == 0 && (j == pair[1] || j == pair[2]) && move_ticks!(core, between, m, a.plots[j], (own.ticks, At{Ticks}(0)), true)
+            l == 0 && (j == pair[1] || j == pair[2]) && move_ticks!(core, between, m, a.plots[j], (own, At{Plot}(0)), true)
         end
         first, second = pair[1] == 0 ? (pair[2], 0) : pair
-        move_ticks!(core, between, n, own, (a.plots[first].ticks, second == 0 ? At{Ticks}(0) : a.plots[second].ticks), false)
+        move_ticks!(core, between, n, own, (a.plots[first], second == 0 ? At{Plot}(0) : a.plots[second]), false)
     end
     ## The ticks of an axis that only one figure has stay in their places.
     for (n, (i, k)) in enumerate(between.plots)
         own = i == 0 ? b.plots[k] : a.plots[i]
-        (i == 0 || k == 0) && has_ticks(own) && !rests(between, between.figure.plots[n]) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, (own.ticks, At{Ticks}(0)), k == 0, true)
+        (i == 0 || k == 0) && has_ticks(own) && !rests(between, between.figure.plots[n]) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, (own, At{Plot}(0)), k == 0, true)
     end
     return nothing
 end
@@ -868,11 +868,11 @@ end
 #     second    0   1   2   3   4   5
 #
 # A value that both figures have shows one tick, that of the second figure. The others appear or disappear, by getting longer
-# or shorter if their `change` is to shrink.
+# or shorter if their `change` is to shrink. All of them have the color between those of the two figures.
 
-# Let plot `number` of the figure between move with its axis. `own` is the plot that it shows, and `others` are the ticks with the
-# same name in the other figure.
-function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{Plot}, others::NTuple{2, At{Ticks}}, is_first::Bool, alone::Bool = false)
+# Let plot `number` of the figure between move with its axis. `own` is the plot that it shows, and `others` are those with
+# the same name in the other figure.
+function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{Plot}, others::NTuple{2, At{Plot}}, is_first::Bool, alone::Bool = false)
     plot, kind = between.figure.plots[number], KINDS[own.kind]
     count = 0
     for corners in own.ticks.counts
@@ -882,7 +882,7 @@ function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{
     presence = new_array!(core, between, Source(DECIMAL, 1), (count, 1), 1)
     plot.arrays[kind.roles.position] = share!(between.figure, points)
     plot.arrays[kind.roles.presence] = share!(between.figure, presence)
-    push!(between.ticks, MovingTicks(number, points.buffer, presence.buffer, own.ticks, others, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT, plot.takes_turns))
+    push!(between.ticks, MovingTicks(number, points.buffer, presence.buffer, own, others, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT, plot.takes_turns))
     return nothing
 end
 
@@ -890,7 +890,10 @@ end
 way(moving::MovingTicks, moment::Float32) = moving.is_first ? moment : 1 - moment
 
 function move_ticks!(core::At{Core}, between::At{Between}, moving::MovingTicks, moment::Float32)
-    own, other, away = moving.own, moving.others[1], way(moving, moment)
+    plot, away = between.figure.plots[moving.plot], way(moving, moment)
+    first = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.color) + 1
+    mix!(place_of(plot.values, first), place_of(moving.own.values, first), place_of(moving.others[1].values, first), 4, away)
+    own, other = moving.own.ticks, moving.others[1].ticks
     points, presence = empty!(core.numbers), empty!(core.shares)
     for i in 1:length(own.values)
         along = mix(place_on(own, own.values[i]), place_on(other, own.values[i]), away)
@@ -916,17 +919,18 @@ end
 
 # How much of tick `i` shows. If both figures have it, only that of the second one shows.
 function share_of(moving::MovingTicks, i::Int, away::Float32)
-    own = moving.own
+    own = moving.own.ticks
     before = isempty(own.shares) ? 1.0f0 : own.shares[i]
     moving.alone && return opacity(1 - away, moving.takes_turns) * before
     ## How much of the same tick shows in the other figure, and whether that has one with other letters.
     shown, both, has_other = 0.0f0, false, false
     for other in moving.others
         address(other) == 0 && continue
-        k = tick_in(other, own, i)
+        ticks = other.ticks
+        k = tick_in(ticks, own, i)
         both |= k != 0
-        k == 0 || (shown = max(shown, isempty(other.shares) ? 1.0f0 : other.shares[k]))
-        has_other |= tick_in(other, own, i, false) != 0
+        k == 0 || (shown = max(shown, isempty(ticks.shares) ? 1.0f0 : ticks.shares[k]))
+        has_other |= tick_in(ticks, own, i, false) != 0
     end
     both && return moving.is_first ? 0.0f0 : mix(before, shown, away)
     ## A label such as 1.0 that becomes 1 goes before the other one comes.

@@ -405,16 +405,16 @@ struct StepBetween
     made::Int
 end
 
-# The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
-# axis in the other figure. These are two lists if a new transition stopped the one before, where some ticks were coming and others going, and
-# otherwise the second is 0. `alone` tells that the other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
+# The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `own` is the plot that it shows, and
+# `others` are those with the ticks of the axis in the other figure. These are two if a new transition stopped the one before, where some ticks were coming
+# and others going, and otherwise the second is 0. `alone` tells that the other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
 # `takes_turns` is that of its plot.
 struct MovingTicks
     plot::Int
     points::UInt32
     presence::UInt32
-    own::At{Ticks}
-    others::NTuple{2, At{Ticks}}
+    own::At{Plot}
+    others::NTuple{2, At{Plot}}
     is_first::Bool
     alone::Bool
     shrinks::Bool
