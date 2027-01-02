@@ -53,7 +53,10 @@ end
 # It has no size until it opens.
 WebWindow(send, width = 0, height = 0) = WebWindow(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing, false)
 
-"The times per second that Julia looks for changes of a figure in a browser."
+"""
+How many times per second a figure in a browser gets a tick for its animations, and its changes are sent if it has any. Makie says when something
+changes, and the changes wait for the next of these moments, so that many at once make one message.
+"""
 const WEB_RATE = 60
 
 function Base.getproperty(window::WebWindow, name::Symbol)
