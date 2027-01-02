@@ -9,7 +9,7 @@ final class Log: NSObject, WKScriptMessageHandler {
 }
 let arguments = CommandLine.arguments
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(.prohibited)
 let settings = WKWebViewConfiguration(), log = Log()
 settings.websiteDataStore = .nonPersistent()
 settings.userContentController.add(log, name: "log")
