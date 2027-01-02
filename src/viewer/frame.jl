@@ -411,7 +411,7 @@ features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, 
     end
     ## A shader for circles alone is shorter and faster, but it draws nothing else.
     plot.shares && count_pieces(core, plot) < MANY_LAYERS && (features &= ~ROUND)
-    way == IN_PARTS && (features |= LISTED)
+    way == IN_PARTS && (features |= is_grouped(core, plot) ? LISTED | GROUPS : LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
     way == WITH_FEWER_POINTS && (features |= THINNED)
     goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
@@ -624,7 +624,7 @@ end
     name == DISTANCES_BUFFER && return core.orderings[plot.ordering].distances
     name == WAVE1_BUFFER && return plot.selection.lists[2]
     name == SCHEDULE_BUFFER && return plot.selection.lists[2]
-    name == LIST_BUFFER && return which == 1 || is_sorted_selection(plot.selection) ? plot.selection.lists[1] : plot.selection.lists[2]
+    name == LIST_BUFFER && return which == 1 || is_sorted_selection(plot.selection) || plot.selection.layout & LAYOUT_GROUPED != 0 ? plot.selection.lists[1] : plot.selection.lists[2]
     name == HIZ_BUFFER && return core.dispatch_hiz
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
@@ -679,7 +679,7 @@ class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, c
 # allows only 8 arrays. A long line has a shader of its own, because each corner would ask which parts apply: with an M1 Pro, a line of a million
 # points would take 30 to 70 % longer.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
+    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (GROUPS | PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
     kind.pieces == EACH_SEGMENT && count_pieces(core, plot) >= MANY_LAYERS && return false
     for i in 1:length(kind.attributes)
@@ -873,7 +873,7 @@ function draw_groups!(core::At{Core})
     end
     clear = (clear[1], clear[2], clear[3], 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
-    has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && schedule_scatter!(core, figure)
+    has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && (schedule_scatter!(core, figure); order_groups!(core, figure))
     ## Whether the last `render!` still goes on, with colors and depths.
     drawn, goes_on = 0, false
     core.last_found = 0
@@ -1061,7 +1061,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     end
     pipeline, own_group = plot.pipeline, plot.group
     if pass == NUMBERS_PASS
-        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
+        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | GROUPS | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
         ## A marker is a rectangle here, but a line keeps its shape.
         kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
         pipeline = pipeline_for!(core, plot, kind, kind.shader, features)

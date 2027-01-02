@@ -323,7 +323,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADER_NAMES = ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")
+const SHARED_SHADER_NAMES = ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again", "groups")
 const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in SHARED_SHADER_NAMES])
 const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf", "schedule", "hiz_buf"]
 const FIXED_NAMES = merge(
@@ -335,7 +335,7 @@ const FIXED_NAMES = merge(
 )
 const ALL_SHADER_NAMES = [SHARED_SHADER_NAMES..., "lines", "shapes", "triangles", "meshes", "volume", "voxels", "melting"]
 const ALL_SHADER_TEXTS = [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]]
-const SHARED_DECLARATION_INDICES = [findfirst(==(name), ALL_SHADER_NAMES)::Int for name in ("common", "lights", "boxes", "curves", "hidden", "distances", "sorted")]
+const SHARED_DECLARATION_INDICES = [findfirst(==(name), ALL_SHADER_NAMES)::Int for name in ("common", "lights", "boxes", "curves", "hidden", "distances", "sorted", "groups")]
 const SHORTENED_SHADERS = shorten_shaders(ALL_SHADER_TEXTS, FIXED_NAMES, SHARED_DECLARATION_INDICES)
 const ENCODED_SHADERS, RAW_BPE_PAIRS = bpe_encode(map(as_bytes, SHORTENED_SHADERS), 30)
 
@@ -344,7 +344,7 @@ const TABLE = UInt8[]
 const BPE_PAIRS = pack!(TABLE, RAW_BPE_PAIRS)
 # Pack shaders grouped by locality so related shaders share DEFLATE's 32 kB window.
 const SHADER_PACK_ORDER = ("common", "lights", "boxes", "curves", "lines", "shapes", "melting", "meshes", "triangles", "volume", "voxels",
-    "hidden", "thinning", "lists", "sorted", "farthest", "newest", "pixels", "order", "distances", "limits", "smooth", "mix", "together", "lengths", "filling", "again")
+    "hidden", "thinning", "lists", "sorted", "farthest", "newest", "pixels", "order", "distances", "limits", "smooth", "mix", "together", "lengths", "filling", "again", "groups")
 const PACKED_SHADERS = Dict(name => pack!(TABLE, ENCODED_SHADERS[findfirst(==(name), ALL_SHADER_NAMES)::Int]) for name in SHADER_PACK_ORDER)
 # The build reads the kinds from here, because in a build for browsers an address has too few bits for the memory of the build itself.
 # Preserve `ALL_KINDS` order so `plot.kind` and `MELTING_KIND` stay identical.
@@ -360,7 +360,7 @@ macro attr_str(name)
     return i
 end
 const MELTING_KIND = length(KINDS)
-const COMMON, CURVES_SHADER, LIGHTS_SHADER, BOXES_SHADER, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN =
+const COMMON, CURVES_SHADER, LIGHTS_SHADER, BOXES_SHADER, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN, GROUPED =
     [PACKED_SHADERS[name] for name in SHARED_SHADER_NAMES]
 
 every_plot_at(name::String) = 4 * sum(rows(a.width.value) for a in EVERY_PLOT[1:(findfirst(a -> ALL_NAMES[a.name.value] == name, EVERY_PLOT)::Int - 1)]; init = 0)
@@ -501,7 +501,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
         kind.pieces == ONE_BOX && text!(bytes, BOXES_SHADER, features)
     end
     features & SORTS == 0 && text!(bytes, body, features)
-    features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
+    features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : features & GROUPS != 0 ? GROUPED : HIDDEN, features)
     return nothing
 end
 
@@ -559,7 +559,7 @@ const ADDED_BUFFER_COUNT = 12
     tests = !gate && features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0)
     i == 1 && return features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT)
     i == 2 && return features & COMPUTES != 0 ? writes(LENGTHS_BUFFER, features & (TESTS | BLOCKS | CHOOSES | SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)) : reads(LENGTHS_BUFFER, DASHES, VERTEX)
-    i == 3 && return features & (SORTS | DROPS | MEASURES) != 0 && !gate ? AddedBuffer(LIST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : reads(LIST_BUFFER, features & COMPUTES == 0 ? LISTED | THINNED | ORDERED : d_tests ? THINNED : Features(0), features & COMPUTES != 0 ? COMPUTING : VERTEX)
+    i == 3 && return features & (SORTS | DROPS | MEASURES) != 0 && !gate || features & (GROUPS | TESTS) == GROUPS | TESTS ? AddedBuffer(LIST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : reads(LIST_BUFFER, features & COMPUTES == 0 ? LISTED | THINNED | ORDERED : d_tests ? THINNED : Features(0), features & COMPUTES != 0 ? COMPUTING : VERTEX)
     i == 4 && return reads(WAVE1_BUFFER, features & COMPUTES == 0 && (features & (THINNED | LISTED)) == (THINNED | LISTED) ? LISTED : Features(0), VERTEX)
     i == 5 && return features & FINDS != 0 ? AddedBuffer(FARTHEST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : gate ? AddedBuffer(FARTHEST_BUFFER, READS_BUFFER, UInt8(COMPUTING)) : reads(FARTHEST_BUFFER, tests, COMPUTING)
     i == 6 && return gate || (features & SORTS != 0) ? AddedBuffer(BLOCKS_BUFFER, NO_ACCESS, UInt8(COMPUTING)) :
@@ -567,7 +567,7 @@ const ADDED_BUFFER_COUNT = 12
     i == 7 && return writes(BITS_BUFFER, (features & (SCHEDULE_RANGE | DROPS) == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE)
     i == 8 && return writes(LIMITS_BUFFER, LIMITS)
     i == 9 && return writes(DISTANCES_BUFFER, MEASURES)
-    i == 10 && return AddedBuffer(DRAWS_BUFFER, gate || features & SORTS != 0 ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
+    i == 10 && return AddedBuffer(DRAWS_BUFFER, gate || features & SORTS != 0 || features & GROUPS != 0 && features & TESTS != 0 ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
     i == 11 && return features & SCHEDULE_RANGE != 0 ? writes(SCHEDULE_BUFFER, SCHEDULE_RANGE) : reads(SCHEDULE_BUFFER, SCHEDULE, COMPUTING)
     return writes(HIZ_BUFFER, SCHEDULE_RANGE)
 end
@@ -578,7 +578,8 @@ end
     elseif name == BLOCKS_BUFFER
         return text!(bytes, t":array<R>")
     elseif name in (LIMITS_BUFFER, DISTANCES_BUFFER, HIZ_BUFFER) ||
-           (name == LIST_BUFFER && features & SORTS != 0) ||
+           (name == LIST_BUFFER && (features & SORTS != 0 || features & (GROUPS | TESTS) == GROUPS | TESTS)) ||
+           (name == BITS_BUFFER && features & GROUPS != 0) ||
            (name == FARTHEST_BUFFER && features & FINDS != 0) ||
            (name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0) ||
            (name == BITS_BUFFER && features & SOME_LARGE != 0)

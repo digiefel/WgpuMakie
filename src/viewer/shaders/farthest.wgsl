@@ -30,6 +30,10 @@ fn tile_grid() -> vec2u {
 }
 
 fn value_at(at: vec2u) -> f32 {
+  //#if GROUPS
+  // The plot shows nothing outside of its scene.
+  if (any(vec2f(at) < vec2f(rf(1), rf(2))) || any(vec2f(at) >= vec2f(rf(1) + rf(3), rf(2) + rf(4)))) { return 0; }
+  //#end
   //#if UNDER
   if (any(at >= textureDimensions(plots))) { return 1; }
   let a = textureLoad(plots, at, 0).a;

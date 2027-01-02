@@ -416,7 +416,7 @@ end
         plot.way, plot.has_layers, plot.dense_mode = way, layers, dense_mode
         is_as_pixels(plot) || (plot.holder = 0)
         in_parts_now |= way == IN_PARTS || is_dense_line(plot)
-        keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
+        keeps_nearest = way == IN_PARTS && !is_grouped(core, plot) && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         has_selection(plot) && !is_as_pixels(plot) && (plot.changed |= selection_layout(core, plot, plot.selection, 0) != plot.selection.layout)
@@ -609,6 +609,7 @@ const DRAW_GROUPS_OFFSET = 76
 # Allocated buffer shape bitmask stored in `Selection.layout`.
 const LAYOUT_LINE, LAYOUT_DENSE, LAYOUT_SORTED, LAYOUT_BOXES, LAYOUT_LIST, LAYOUT_PIXELS =
     0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+const LAYOUT_GROUPED = 0x40
 is_sorted_selection(selection::At{Selection}) = (selection.layout & LAYOUT_SORTED) != 0
 is_scheduled(selection::At{Selection}) = (selection.layout & (LAYOUT_SORTED | LAYOUT_BOXES)) == (LAYOUT_SORTED | LAYOUT_BOXES)
 # How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
@@ -705,6 +706,7 @@ farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
     is_line = plot.way == WITH_FEWER_POINTS
     layout = is_line ? LAYOUT_LINE : 0x00
     is_dense_line(plot) && (layout |= LAYOUT_DENSE)
+    plot.way == IN_PARTS && is_grouped(core, plot) && return LAYOUT_GROUPED | LAYOUT_BOXES | LAYOUT_LIST
     plot.way == IN_PARTS && is_sorted(plot) && (layout |= LAYOUT_SORTED)
     (is_line || (plot.way == IN_PARTS && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0)) && (layout |= LAYOUT_BOXES)
     (pixels == 0 || plot.way == SMALL_AS_PIXELS) && (layout |= LAYOUT_LIST)
@@ -748,6 +750,15 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     selection.dense_pipeline = UInt32(0)
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     groups = cld(cap, TESTED)
+    if layout & LAYOUT_GROUPED != 0
+        selection.moved = 0
+        buffer!(list, selection.bits, 4 * SLAB * cld(cap, SLAB), STORAGE)
+        buffer!(list, selection.lists[1], 4 * (4 + 1025 * groups), STORAGE)
+        buffer!(list, selection.lists[2], 12, STORAGE | INDIRECT)
+        buffer!(list, selection.draws, DRAW_BYTES, STORAGE | INDIRECT | READ_BACK)
+        buffer!(list, selection.blocks, BOX_BYTES * groups, STORAGE | READ_BACK)
+        return true
+    end
     buffer!(list, selection.bits, has_list ? 4 * 66 * groups : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + cap + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     ## Scheduled scatter uses the second list as an indirect dispatch record and its previous range.
@@ -787,9 +798,12 @@ end
     else
         write_u32!(list, selection.draws, DRAW_VISIBLE, UInt32(corners))
         write_u32!(list, selection.draws, DRAW_MISSING, UInt32(corners))
-        is_sorted_selection(selection) || group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
+        is_sorted_selection(selection) || selection.layout & LAYOUT_GROUPED != 0 || group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
     end
-    if is_as_pixels(plot)
+    if selection.layout & LAYOUT_GROUPED != 0
+        bind_selection!(core, plot, kind, selection.sort_group, kind.shader, GROUP_STEPS)
+        group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
+    elseif is_as_pixels(plot)
         bind_selection!(core, plot, kind, selection.test, PIXELS_SHADER, pixel_features(core, plot) | FIRST)
         plot.way == SMALL_AS_PIXELS && bind_selection!(core, plot, kind, selection.rest, kind.shader, features_of(core, plot) | LISTED)
     elseif plot.way == WITH_FEWER_POINTS
@@ -1101,11 +1115,11 @@ function is_next(core::At{Core}, group::Group, one::At{Plot}, other::At{Plot})
     end
     return true
 end
-@noinline function run_farthest!(core::At{Core}, under::Bool, force::Bool)
+@noinline function run_farthest!(core::At{Core}, under::Bool, force::Bool, inside::Bool = false)
     list, (columns, rows) = core.commands, tiles(core)
     write_u32!(list, core.farthest, 20, UInt32(0))
     compute!(list)
-    pipe = farthest_pipeline!(core, under ? UNDER : Features(0))
+    pipe = farthest_pipeline!(core, under ? UNDER : inside ? GROUPS : Features(0))
     grp = under ? core.farthest_under_group : core.farthest_group
     force ? dispatch!(list, pipe, grp, columns, rows, 1) : dispatch_indirect!(list, pipe, grp, core.dispatch_hiz)
     return nothing
@@ -1359,6 +1373,50 @@ end
     return nothing
 end
 
+# TRIAL: the plots whose pieces have an order that is made once, and whose groups of pieces are tested: see `groups.wgsl`.
+const SLAB = 65536
+const GROUP_STEPS = TESTS | BLOCKS | GROUPS
+# After how many frames with other positions the order is made anew.
+const REORDER_AFTER = 16
+is_grouped(core::At{Core}, plot::At{Plot}) = plot.way == IN_PARTS && is_sorted(plot) && with_boxes(core, plot, Features(0)) & BLOCKS != 0
+@noinline function dispatch_step!(core::At{Core}, plot::At{Plot}, step::Features, count::Int)
+    kind = KINDS[plot.kind]
+    dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, GROUP_STEPS | step), plot.selection.sort_group, count)
+    return nothing
+end
+@noinline function order_groups!(core::At{Core}, figure::At{Figure})
+    started = false
+    for plot in figure.plots
+        plot.exists && plot.way == IN_PARTS && plot.selection.layout & LAYOUT_GROUPED != 0 && is_drawn(core, figure.scenes[plot.scene], plot) || continue
+        selection = plot.selection
+        is_first = selection.block_key == 0
+        refresh_blocks!(core, plot) || continue
+        started || compute!(core.commands)
+        started = true
+        selection.moved += 1
+        groups, slabs = cld(selection.count, TESTED), cld(selection.count, SLAB)
+        if is_first || selection.moved >= REORDER_AFTER
+            selection.moved = 0
+            dispatch_step!(core, plot, FIRST, groups)
+            dispatch_step!(core, plot, SECOND, slabs)
+            clear!(core.commands, selection.bits)
+            compute!(core.commands)
+            dispatch_step!(core, plot, THIRD, groups)
+            dispatch_step!(core, plot, FIRST | SECOND, slabs)
+            dispatch_step!(core, plot, FIRST | THIRD, groups)
+        end
+        dispatch_step!(core, plot, SECOND | THIRD, groups)
+    end
+    return nothing
+end
+@noinline function test_groups!(core::At{Core}, plot::At{Plot})
+    count = cld(cld(plot.selection.count, TESTED), 64)
+    dispatch_step!(core, plot, Features(0), count)
+    dispatch_step!(core, plot, FIRST | SECOND | THIRD, 1)
+    dispatch_step!(core, plot, DOWN, count)
+    return nothing
+end
+
 # Find the hidden pieces of the plots of a group in the picture so far, phase-batched across plots.
 @noinline function test_pieces!(core::At{Core}, group::Group)
     figure, list = core.figure, core.commands
@@ -1381,10 +1439,23 @@ end
     end
     bind_farthest!(core, false)
     scene_idx > 0 ? write_scene_rect!(core, figure.scenes[scene_idx]) : write_whole!(list, core.farthest, 4, (0, 0, 0, 0, 0))
-    run_farthest!(core, false, false)
+    grouped = one_scene = true
+    for k in parts
+        grouped &= k > 0 && is_grouped(core, figure.plots[k])
+        one_scene &= figure.plots[abs(k)].scene == scene_idx
+    end
+    any_grouped = false
+    for k in parts
+        any_grouped |= k > 0 && is_grouped(core, figure.plots[k])
+    end
+    for k in parts
+        k > 0 && is_grouped(core, figure.plots[k]) && write_whole!(list, figure.plots[k].selection.lists[1], 4, (0, 0))
+    end
+    run_farthest!(core, false, any_grouped, grouped && one_scene)
     for k in parts
         k > 0 || continue
         plot = figure.plots[k]
+        is_grouped(core, plot) && (test_groups!(core, plot); continue)
         kind = KINDS[plot.kind]
         tests = test_features(core, plot, features_of(core, plot))
         plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, k)
@@ -1393,6 +1464,7 @@ end
     for k in parts
         k > 0 || continue
         plot = figure.plots[k]
+        is_grouped(core, plot) && continue
         if is_sorted(plot)
             sort_visible!(core, plot, KINDS[plot.kind])
         else

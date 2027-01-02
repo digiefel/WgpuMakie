@@ -85,6 +85,8 @@ struct Selection <: Record
     cull_group::UInt32
     rest::UInt32
     dense_pipeline::UInt32
+    # TRIAL: how many frames moved the positions since the order was made.
+    moved::Int
 end
 
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, from the farthest
