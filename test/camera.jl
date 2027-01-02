@@ -13,7 +13,7 @@ end
 
 # A saved figure moves its cameras with functions of its own, which have to do what Makie's do.
 @testset "the camera of a saved figure moves as that of Makie" begin
-    (; moved, turned, zoomed, centered, matrices) = WgpuMakie
+    (; translate_cam, rotate_cam, zoom, center, matrices) = WgpuMakie
     values(camera) = WgpuMakie.WebCamera((getproperty(camera, name)[] for name in (:eyeposition, :lookat, :upvector, :fov, :near, :far))..., camera.bounding_sphere[].center, camera.bounding_sphere[].r)
     is_same(a, b) = all(name -> isapprox(getfield(a, name), getfield(b, name); atol = 1.0e-5), fieldnames(WgpuMakie.WebCamera))
     size, mouse, keys = Vec2d(400, 300), Vec2d(130, 210), (Keyboard.x, Keyboard.y, Keyboard.z)
@@ -31,12 +31,12 @@ end
         before = start()
         projection, view = matrices(before, size, is_perspective, clipping)
         @test projection ≈ scene.camera.projection[] && projection * view ≈ scene.camera.projectionview[]
-        @test is_same(moved(before, (0.3, -0.2, 0.1), only), makie(() -> translate_cam!(scene, camera, Vec3d(0.3, -0.2, 0.1))))
+        @test is_same(translate_cam(before, (0.3, -0.2, 0.1), only), makie(() -> translate_cam!(scene, camera, Vec3d(0.3, -0.2, 0.1))))
         flip = ifelse.(mouse .< size ./ 2, 1, -1)
-        @test is_same(turned(before, (0.1, -0.2, 0.05), only, fixed_axis, rotation_center == :lookat, circles, flip), makie(() -> rotate_cam!(scene, camera, Vec3d(0.1, -0.2, 0.05), true)))
-        @test all(is_cad -> is_same(zoomed(before, 0.8, mouse, size, is_perspective, is_cad), makie(() -> zoom!(scene, camera, 0.8, is_cad, true))), (false, true))
+        @test is_same(rotate_cam(before, (0.1, -0.2, 0.05), only, fixed_axis, rotation_center == :lookat, circles, flip), makie(() -> rotate_cam!(scene, camera, Vec3d(0.1, -0.2, 0.05), true)))
+        @test all(is_cad -> is_same(zoom(before, 0.8, mouse, size, is_perspective, is_cad), makie(() -> zoom!(scene, camera, 0.8, is_cad, true))), (false, true))
         box = Rect3d(-1, 0, 1, 3, 2, 4)
-        @test is_same(centered(before, box, is_perspective, clipping), makie(() -> Makie.update_cam!(scene, camera, box, true)))
+        @test is_same(center(before, box, is_perspective, clipping), makie(() -> Makie.update_cam!(scene, camera, box, true)))
     end
 end
 

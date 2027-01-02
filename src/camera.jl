@@ -13,7 +13,7 @@
 Move the camera of a flat scene by `by[1]` to the right and `by[2]` up, in the units of the data. `translate_cam!(scene, by)` does the same.
 """
 function Makie.translate_cam!(scene, camera::Makie.Camera2D, by::Makie.VecTypes)
-    camera.area[] = moved(camera.area[], by)
+    camera.area[] = translate_cam(camera.area[], by)
     Makie.update_cam!(scene, camera)
     return nothing
 end
@@ -26,14 +26,14 @@ stretches x and leaves y as it is. The middle of the scene stays where it is, or
 mouse with `at_mouse = true`. `cad` has no effect in a flat scene. `zoom!(scene, step)` does the same around the middle.
 """
 function Makie.zoom!(scene, camera::Makie.Camera2D, step, cad = false, at_mouse = false)
-    camera.area[] = zoomed(camera.area[], step, at_mouse ? Makie.mouseposition_px(scene) ./ Makie.widths(Makie.viewport(scene)[]) : Vec2d(0.5))
+    camera.area[] = zoom(camera.area[], step, at_mouse ? Makie.mouseposition_px(scene) ./ Makie.widths(Makie.viewport(scene)[]) : Vec2d(0.5))
     Makie.update_cam!(scene, camera)
     return nothing
 end
 
-moved(area::Rect2d, by) = Rect2d(minimum(area) + Vec2d(by[1], by[2]), Makie.widths(area))
+translate_cam(area::Rect2d, by) = Rect2d(minimum(area) + Vec2d(by[1], by[2]), Makie.widths(area))
 # `still` is the point that stays where it is: (0, 0) is the lower left corner of the scene, and (1, 1) the upper right one.
-function zoomed(area::Rect2d, step, still)
+function zoom(area::Rect2d, step, still)
     size = step .* Makie.widths(area)
     return Rect2d(minimum(area) + still .* (Makie.widths(area) - size), size)
 end
@@ -45,8 +45,8 @@ end
 
 # ## A 3D scene in a saved figure
 #
-# A saved figure moves without Julia, so it can't call Makie's functions for a `Camera3D`. These do the same with plain numbers, and `gen/core/cameras.jl`
-# compiles them for the browser. `test/camera.jl` compares them with Makie's.
+# A saved figure moves without Julia, so it can't call Makie's functions for a `Camera3D`. These do the same with plain numbers. They have the same names,
+# but without the `!`, because they return a new camera. `gen/core/cameras.jl` compiles them for the browser, and `test/camera.jl` compares them with Makie's.
 #
 #       upvector ▲     ▲ up
 #                 ╲    │
@@ -101,7 +101,7 @@ end
 
 # Move the camera by `by`: to the right, up and back. `only` says which of the axes x, y and z the user holds the key of. With one of them, the camera moves
 # only along these.
-function moved(camera::WebCamera, by, only)
+function translate_cam(camera::WebCamera, by, only)
     right, up, back = directions(camera)
     step = by[1] * right + by[2] * up + by[3] * back
     any(only) && (step = Vec3d(only) .* step)
@@ -111,7 +111,7 @@ end
 # Turn the camera by `angles`: up and down, to the sides, and around the direction of view. With `has_fixed_axis`, it turns to the sides around the z axis of the data.
 # It turns around the point that it looks at, or else around itself. With the key of one axis in `only`, it turns around this axis alone. `circles` says for which axes the
 # user then turns the scene by moving the mouse in a circle, and `flip` has 1 or -1 for each side of the middle of the scene where the mouse can be.
-function turned(camera::WebCamera, angles, only, has_fixed_axis, is_around_lookat, circles, flip)
+function rotate_cam(camera::WebCamera, angles, only, has_fixed_axis, is_around_lookat, circles, flip)
     view, up = camera.lookat - camera.eyeposition, camera.upvector
     right = cross(view, up)
     rotation = if count(only) == 1 && any(only .& circles)
@@ -129,7 +129,7 @@ function turned(camera::WebCamera, angles, only, has_fixed_axis, is_around_looka
 end
 
 # Show `step` times as much. `at` is a point of the scene, in the units of its `size`, which stays where it is. With `is_cad`, the camera turns toward it.
-function zoomed(camera::WebCamera, step, at, size, is_perspective, is_cad)
+function zoom(camera::WebCamera, step, at, size, is_perspective, is_cad)
     right, up, back = directions(camera)
     from_middle = 2at - size
     if is_cad
@@ -142,7 +142,7 @@ function zoomed(camera::WebCamera, step, at, size, is_perspective, is_cad)
 end
 
 # Show a box from the same side. Without a size, it has no data, and the camera stays.
-function centered(camera::WebCamera, box::Rect3d, is_perspective, clipping)
+function center(camera::WebCamera, box::Rect3d, is_perspective, clipping)
     radius, center = norm(Makie.widths(box)) / 2, minimum(box) + Makie.widths(box) ./ 2
     radius > 0 || return camera
     _, up, back = directions(camera)

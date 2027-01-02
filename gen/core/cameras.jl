@@ -37,17 +37,17 @@ end
 camera(numbers::Address, is_perspective::UInt32, clipping::UInt32) = put_matrices!(numbers, matrices(camera_at(numbers), size_at(numbers), is_perspective == 1, clipping))
 # Show the box from `x`, `y` and `z` on with these widths, as `center!(scene)` does.
 center(numbers::Address, is_perspective::UInt32, clipping::UInt32, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
-    put_at!(numbers, 0, centered(camera_at(numbers), Rect3d(x, y, z, width, depth, height), is_perspective == 1, clipping))
+    put_at!(numbers, 0, center(camera_at(numbers), Rect3d(x, y, z, width, depth, height), is_perspective == 1, clipping))
 function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, mouse_x::Float64, mouse_y::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32,
         circle_x::UInt32, circle_y::UInt32, circle_z::UInt32, only_x::UInt32, only_y::UInt32, only_z::UInt32)
     only, circles, size = (only_x == 1, only_y == 1, only_z == 1), (circle_x == 1, circle_y == 1, circle_z == 1), size_at(numbers)
     flip = (mouse_x < size[1] / 2 ? 1.0 : -1.0, mouse_y < size[2] / 2 ? 1.0 : -1.0)
-    return put_at!(numbers, 0, turned(camera_at(numbers), (x, y, z), only, has_fixed_axis == 1, is_around_lookat == 1, circles, flip))
+    return put_at!(numbers, 0, rotate_cam(camera_at(numbers), (x, y, z), only, has_fixed_axis == 1, is_around_lookat == 1, circles, flip))
 end
 translate(numbers::Address, x::Float64, y::Float64, z::Float64, only_x::UInt32, only_y::UInt32, only_z::UInt32) =
-    put_at!(numbers, 0, moved(camera_at(numbers), (x, y, z), (only_x == 1, only_y == 1, only_z == 1)))
+    put_at!(numbers, 0, translate_cam(camera_at(numbers), (x, y, z), (only_x == 1, only_y == 1, only_z == 1)))
 zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32, is_cad::UInt32) =
-    put_at!(numbers, 0, zoomed(camera_at(numbers), step, Vec2d(x, y), size_at(numbers), is_perspective == 1, is_cad == 1))
+    put_at!(numbers, 0, zoom(camera_at(numbers), step, Vec2d(x, y), size_at(numbers), is_perspective == 1, is_cad == 1))
 # The length in the data of one unit of the figure, at the point that the camera looks at.
 unit(numbers::Address, is_perspective::UInt32) = 2half_height(camera_at(numbers), is_perspective == 1) / size_at(numbers)[2]
 
@@ -61,9 +61,9 @@ function put_area!(numbers, area)
     return put_at!(numbers, 0, (left, right, low, high))
 end
 camera_flat(numbers::Address) = put_matrices!(numbers, matrices(area_at(numbers)))
-translate_flat(numbers::Address, x::Float64, y::Float64) = put_area!(numbers, moved(area_at(numbers), Vec2d(x, y)))
+translate_flat(numbers::Address, x::Float64, y::Float64) = put_area!(numbers, translate_cam(area_at(numbers), Vec2d(x, y)))
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) =
-    put_area!(numbers, zoomed(area_at(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ get_at(Vec2d, numbers, 4)))
+    put_area!(numbers, zoom(area_at(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ get_at(Vec2d, numbers, 4)))
 
 const CAMERA_FUNCTIONS = [
     (camera_numbers, ()), (camera, (Address, UInt32, UInt32)), (center, (Address, UInt32, UInt32, ntuple(Returns(Float64), 6)...)),
