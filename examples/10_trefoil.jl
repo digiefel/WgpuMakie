@@ -1,9 +1,11 @@
-# The animation at the top of the README, with simpler captions: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z
+# The animation at the top of the README, with slightly different timing of the captions: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z
 # over x, then the knot itself. Its 24 strands become small knots, then the rings of a tunnel, and then the name WgpuMakie.
 #
-# The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. Julia computes the 144,000 markers
-# of the strands again for each frame, so start it with `--threads=auto`.
-using WgpuMakie, Random
+# The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. `play!` moves the samples and the
+# caption with shaders, one of them written in Julia. Julia computes the 144,000 markers of the strands again for each frame, so start it
+# with `--threads=auto`.
+using WgpuMakie, WebGPU, Random
+using WgpuMakie: Shader, Shaders, Transition, play!
 using .Makie.LaTeXStrings: @L_str
 
 const DARK = true       # false for a white background
@@ -12,31 +14,21 @@ const STRANDS, STEPS = 24, 6000
 const XBOUND, ZBOUND = 3.44, 1.9      # the limits of the x–z plot
 
 # ## When each part happens
-# The animation is a list of moves. The *story* is how far it has come: 0 at the three curves, 1 more after each move.
 #
-#     story   0 ────────▶ 1 ────────▶ 2 ────────▶ 3 ─────────────────────▶ 4 ────────▶ 5
-#             curves      samples     x–z plot    line                     name        curves
-#                                                      the camera moves
+# The animation is a list of moves:
+#
+#     move       1           2           3                  4                   5
+#     curves ────────▶ samples ────────▶ x–z plot ────────▶ line ──────────▶ name ────────▶ curves
+#                                                     the camera moves
 #
 # The last move ends where the first one begins, so the video repeats without a cut.
+const FPS = 50
 # The pause before each move and the length of the move, in seconds.
 const MOVES = [(1.5, 0.9), (0.3, 2.0), (0.3, 0.8), (0.5, 11.9), (0.0, 2.0)]
 const SECONDS = sum(sum, MOVES)
 
 # From 0 to 1, where both the speed and its change begin and end at 0.
 ease(u) = (u = clamp(u, 0, 1); u^3 * (10 - 15u + 6u^2))
-
-# The story after `seconds`.
-function story(seconds)
-    for (n, (pause, length)) in enumerate(MOVES)
-        seconds -= pause
-        seconds <= 0 && return n - 1.0
-        ## The path of the camera and the letters of the name have their own speed.
-        seconds < length && return n - 1 + (n >= 4 ? seconds / length : ease(seconds / length))
-        seconds -= length
-    end
-    return 5.0
-end
 
 # The camera passes these poses at these times, in seconds from the start of its move, and keeps a smooth speed between them.
 const POSES = [
@@ -363,37 +355,14 @@ function coordinate_labels!(fig)
     return labels
 end
 
-# An axis for the curves or for z over x, and a function that gives it a share of its opacity.
-function graph!(fig; signals = false)
-    ink = DARK ? "#adb8c7" : "#434f61"
-    xt = signals ?
-        (0:1.5:6, [L"0", L"1.5", L"3", L"4.5", L"6"]) :
-        (-3:1.5:3, [L"-3", L"-1.5", L"0", L"1.5", L"3"])
-    yt = signals ?
-        (-3:1:3, [L"-3", L"-2", L"-1", L"0", L"1", L"2", L"3"]) :
-        (-1.5:0.5:1.5, [L"-1.5", L"-1", L"-0.5", L"0", L"0.5", L"1", L"1.5"])
-    box = signals ? (π - π * XBOUND / 3, π + π * XBOUND / 3, -2ZBOUND, 2ZBOUND) : (-XBOUND, XBOUND, -ZBOUND, ZBOUND)
-    ax = Axis(
-        fig[1, 1]; backgroundcolor = :transparent, xticks = xt, yticks = yt, limits = box,
-        xlabel = signals ? L"t" : L"x", ylabel = signals ? L"\mathrm{value}" : L"z",
-        xlabelsize = 23, ylabelsize = 23, xlabelpadding = 3, ylabelpadding = 3,
-        xticklabelsize = 21, yticklabelsize = 21, xticklabelalign = (:center, :center), xticklabelpad = 16, yticklabelpad = 5,
-        xticklabelspace = 19.0, yticklabelspace = 44.0,
-        xgridcolor = (ink, 0.16), ygridcolor = (ink, 0.16), xgridwidth = 0.85, ygridwidth = 0.85,
-        leftspinecolor = (ink, 0.6), bottomspinecolor = (ink, 0.6), topspinevisible = false, rightspinevisible = false,
-        xtickcolor = ink, ytickcolor = ink, xticksize = 4, yticksize = 4, spinewidth = 0.9
-    )
-    labels = signals ? coordinate_labels!(fig) : []
-    parts = (:xgridcolor, :ygridcolor, :leftspinecolor, :bottomspinecolor, :xtickcolor, :ytickcolor, :xticklabelcolor, :yticklabelcolor, :xlabelcolor, :ylabelcolor)
-    colors = [[getproperty(ax, name) for name in parts];[label.color for label in labels]]
-    full = [Makie.to_color(color[]) for color in colors]
-    function fade(share)
-        for (color, own) in zip(colors, full)
-            color[] = RGBAf(own.r, own.g, own.b, share * own.alpha)
-        end
-        return
-    end
-    return ax, fade
+# What the axis shows: the curves over time, or z over x.
+function show_axis!(ax; signals)
+    ax.xticks = signals ? (0:1.5:6, [L"0", L"1.5", L"3", L"4.5", L"6"]) : (-3:1.5:3, [L"-3", L"-1.5", L"0", L"1.5", L"3"])
+    ax.yticks = signals ? (-3:1:3, [L"-3", L"-2", L"-1", L"0", L"1", L"2", L"3"]) : (-1.5:0.5:1.5, [L"-1.5", L"-1", L"-0.5", L"0", L"0.5", L"1", L"1.5"])
+    ax.limits = signals ? (π - π * XBOUND / 3, π + π * XBOUND / 3, -2ZBOUND, 2ZBOUND) : (-XBOUND, XBOUND, -ZBOUND, ZBOUND)
+    ax.xlabel = signals ? L"t" : L"x"
+    ax.ylabel = signals ? L"\mathrm{value}" : L"z"
+    return
 end
 
 # Samples of the three curves, with a place for each plot. A few are larger and brighter, so that the eye can follow them.
@@ -427,70 +396,95 @@ end
 
 # ## The figure
 
-fig = Figure(size = (W, H), backgroundcolor = DARK ? "#0d1117" : "#ffffff", figure_padding = (8, 20, 5, 12), fontsize = 21, textcolor = DARK ? "#adb8c7" : "#434f61")
-curves, fade_curves = graph!(fig; signals = true)
-plane, fade_plane = graph!(fig)
-# All else is drawn over the axes, in units of the figure.
-over = Scene(fig.scene; camera = campixel!)
+ink = DARK ? "#adb8c7" : "#434f61"
+fig = Figure(size = (W, H), backgroundcolor = DARK ? "#0d1117" : "#ffffff", figure_padding = (8, 20, 5, 12), fontsize = 21, textcolor = ink)
+ax = Axis(
+    fig[1, 1]; backgroundcolor = :transparent,
+    xlabelsize = 23, ylabelsize = 23, xlabelpadding = 3, ylabelpadding = 3,
+    xticklabelsize = 21, yticklabelsize = 21, xticklabelalign = (:center, :center), xticklabelpad = 16, yticklabelpad = 5,
+    xticklabelspace = 19.0, yticklabelspace = 44.0,
+    xgridcolor = (ink, 0.16), ygridcolor = (ink, 0.16), xgridwidth = 0.85, ygridwidth = 0.85,
+    leftspinecolor = (ink, 0.6), bottomspinecolor = (ink, 0.6), topspinevisible = false, rightspinevisible = false,
+    xtickcolor = ink, ytickcolor = ink, xticksize = 4, yticksize = 4, spinewidth = 0.9
+)
+show_axis!(ax; signals = true)
+labels = coordinate_labels!(fig)
+
+# Give the axis a share of its opacity.
+parts = [(getproperty(ax, name) for name in (:xgridcolor, :ygridcolor, :leftspinecolor, :bottomspinecolor, :xtickcolor, :ytickcolor, :xticklabelcolor, :yticklabelcolor, :xlabelcolor, :ylabelcolor))..., (label.color for label in labels)...]
+part_colors = [Makie.to_color(part[]) for part in parts]
+fade_axis!(share) = foreach((part, color) -> part[] = RGBAf(color.r, color.g, color.b, share * color.alpha), parts, part_colors)
 
 cloud = samples()
+dots = scatter!(ax, [p.wave for p in cloud]; color = [p.color for p in cloud], markersize = fill(1.6f0, length(cloud)))
 fine = range(0, 2π, length = 1001)
-viewport, limits = Rect2f(plane.scene.viewport[]), Rect2f(curves.finallimits[])
-# Places in an axis and in the figure go from -1 to 1 here, and these two functions give the pixel.
-in_axis(p) = Point2f(viewport.origin + viewport.widths .* (p[Vec(1, 2)] .+ 1) ./ 2)
-in_figure((x, y)) = Point2f((x * H / W + 1) * W / 2, (y + 1) * H / 2)
-on_curves(p) = Point2f(2 .* (p - limits.origin) ./ limits.widths .- 1)
-on_plane(p) = Point2f(p[1] / XBOUND, p[2] / ZBOUND)
-# The three plots between which the samples move: the curves, the curves with noise, and z over x with noise. Then they gather on its line.
-places = [on_curves.(getfield.(cloud, :wave)), on_curves.(getfield.(cloud, :start)), on_plane.(getfield.(cloud, :finish)), on_plane.(getfield.(cloud, :phase))]
-own_size = Float32[p.size for p in cloud]
-sizes = [fill(1.6f0, length(cloud)), own_size, own_size, fill(1.6f0, length(cloud))]
-
-dots = scatter!(over, in_axis.(places[1]); color = [p.color for p in cloud], markersize = sizes[1])
-curve_lines = [lines!(over, [in_axis(on_curves(Point2f(t, center(t)[k]))) for t in fine]; linewidth = 3.1, color = RGBAf(shown(TRACES[k])..., 1)) for k in 1:3]
+curve_lines = [lines!(ax, [Point2f(t, center(t)[k]) for t in fine]; linewidth = 3.1, color = RGBAf(shown(TRACES[k])..., 1)) for k in 1:3]
 ribbon = swatch.(DARK ? ("6c49ff", "4f8dff", "2adedc", "aff6ec") : ("3420af", "274fe2", "1484c7", "049983"))
 xz = [Point2f(center(t)[1], center(t)[3]) for t in fine]
-plane_line = lines!(over, in_axis.(on_plane.(xz)); linewidth = 3.6, color = [RGBAf(shown(dye(ribbon, 0.5 + 0.125x + 0.11z))..., 1) for (x, z) in xz])
+plane_line = lines!(ax, xz; linewidth = 3.6, color = [RGBAf(shown(dye(ribbon, 0.5 + 0.125x + 0.11z))..., 1) for (x, z) in xz], visible = false)
+
+# The strands and the caption are drawn over the axis, in units of the figure.
+over = Scene(fig.scene; camera = campixel!)
 strands = particles()
-threads = scatter!(over, fill(Point2f(0), length(strands)); color = fill(RGBAf(0, 0, 0, 1), length(strands)), markersize = 1.9)
+threads = scatter!(over, fill(Point2f(0), length(strands)); color = fill(RGBAf(0, 0, 0, 1), length(strands)), markersize = 1.9, visible = false)
+caption = text!(over, 94, H - 24; text = "", align = (:left, :center), color = DARK ? "#e6edf3" : "#1f2328", fontsize = 21, font = Makie.MathTeXEngine.texfont())
 
-# A caption is written from left to right, because its scene gets wider, and then it fades.
-function caption!(sentence)
-    scene = Scene(fig.scene; camera = campixel!, viewport = Rect2i(94, H - 48, 1, 48))
-    words = text!(scene, 0, 24; text = sentence, align = (:left, :center), color = DARK ? "#e6edf3" : "#1f2328", fontsize = 21, font = Makie.MathTeXEngine.texfont())
-    return function (written, faded)
-        scene.viewport[] = Rect2i(94, H - 48, max(1, round(Int, written * (W - 94) / 1.6)), 48)
-        words.visible = written > 0 && faded < 1
-        words.alpha = 1 - faded
-        return
-    end
-end
-first_caption, second_caption = caption!("Plot millions of points in Julia,"), caption!("and animate each plot into the next.")
+# ## The first moves
+#
+# `play!` turns the figure into its next version on the graphics card, and `record` shows that in the video.
 
-# ## One frame
-
-# The samples move on arcs from one plot to the next, and those on the right start a little later.
-function between(a, b, moment, i, arc)
-    f = moment - 0.22 * sinpi(moment) * a[1]
-    phase = 2 / 3 * ((i - 1) ÷ (length(cloud) ÷ 3)) + 0.38f
-    travel = arc * sinpi(f)
-    dx = travel * (0.27cospi(phase) + 0.085a[2])
-    dy = travel * (0.31sinpi(phase) - 0.25a[1] + 0.12sinpi(b[1]))
+# The place of sample `i` at a moment from 0 to 1, in an axis that goes from -1 to 1. The samples move on arcs, and those on the right start a little later.
+function on_arcs(before, after, moment, i)
+    a, b = before.positions[i], after.positions[i]
+    f = moment - 0.22f0 * sinpi(moment) * a[1]
+    group = floor((Float32(i) - 1.0f0) / after.count)
+    phase = 0.6666667f0 * group + 0.38f0 * f
+    travel = after.arc * sinpi(f)
+    dx = travel * (0.27f0 * cospi(phase) + 0.085f0 * a[2])
+    dy = travel * (0.31f0 * sinpi(phase) - 0.25f0 * a[1] + 0.12f0 * sinpi(b[1]))
     p = (1 - f) * a + f * b
-    return Point2f(p[1] + dx * (1 - p[1]^2), p[2] + dy * (1 - p[2]^2))
+    return (; positions = p + Vec3f(dx * (1 - p[1]^2), dy * (1 - p[2]^2), 0))
 end
 
-function show_samples!(story)
-    n = min(floor(Int, story), 2) + 1
-    moment = story - n + 1
-    dots[1] = [in_axis(between(places[n][i], places[n + 1][i], moment, i, n == 2)) for i in eachindex(cloud)]
-    dots.markersize = mix.(sizes[n], sizes[n + 1], moment)
-    foreach(line -> line.alpha = clamp(1 - story, 0, 1), curve_lines)
-    plane_line.alpha = clamp(story - 2, 0, 1)
-    fade_curves(clamp(2 - story, 0, 1))
-    fade_plane(clamp(story - 1, 0, 1))
+# Play the change to the next plot in the time of move `n`.
+function next_plot!(change!, n; arc = 0.0f0)
+    moving = Transition(elements = on_arcs, parameters = (; arc, count = Float32(length(cloud) ÷ 3)))
+    shader = Shader(Makie.Text => Shaders.Fade, caption => Shaders.Melt, dots => moving)
+    return play!(change!, fig, shader; duration = MOVES[n][2], ease)
+end
+
+function gather_on_curves!()
+    show_axis!(ax; signals = true)
+    Makie.update!(dots, [p.wave for p in cloud]; markersize = fill(1.6f0, length(cloud)))
+    foreach(plot -> plot.visible = true, (curve_lines..., labels...))
     return
 end
+function spread_samples!()
+    Makie.update!(dots, [p.start for p in cloud]; markersize = [Float32(p.size) for p in cloud])
+    foreach(line -> line.visible = false, curve_lines)
+    return
+end
+function plot_z_over_x!()
+    show_axis!(ax; signals = false)
+    dots[1] = [p.finish for p in cloud]
+    foreach(label -> label.visible = false, labels)
+    caption.text = "and animate each plot into the next."
+    return
+end
+function gather_on_line!()
+    Makie.update!(dots, [p.phase for p in cloud]; markersize = fill(1.6f0, length(cloud)))
+    plane_line.visible = true
+    return
+end
+
+# ## The strands
+
+# Places go from -1 to 1 from the bottom to the top of the figure. These functions give the pixel, and the place of a point of the curves.
+viewport = Rect2f(ax.scene.viewport[])
+limits = Rect2f(ax.finallimits[])
+in_axis((x, y)) = Point2f(viewport.origin + viewport.widths .* (Vec2f(x * H / W, y) .+ 1) ./ 2)
+in_figure((x, y)) = Point2f((x * H / W + 1) * W / 2, (y + 1) * H / 2)
+on_curves(p) = Point2f((2 .* (viewport.origin + viewport.widths .* (p - limits.origin) ./ limits.widths) - Vec2f(W, H)) ./ H)
 
 # `shot` gives the place, the depth and the color of each marker, and those in front are drawn last.
 function show_strands!(shot, to_pixel, size)
@@ -503,40 +497,48 @@ function show_strands!(shot, to_pixel, size)
     return
 end
 
-function show!(seconds)
-    at = story(seconds)
-    dots.visible = at < 3 || at > 4.85
-    foreach(line -> line.visible = at < 1 || at > 4.85, curve_lines)
-    plane_line.visible = 2 < at < 3
-    threads.visible = at >= 3
-    threads.alpha = 1
-    if at < 3
-        show_samples!(at)
-    elseif at < 4
-        ## While the camera leaves the plot, the axis fades and the strands spread from it to the whole figure.
-        s = pose(at - 3)
-        t = artclock(s)
-        left = smooth(OPEN, 4.46, t)
-        fade_curves(0)
-        fade_plane(1 - left)
-        size = mix(mix(4.27, 1.52, smooth(OPEN, 3.36, t)), 1.9 + 1.1pulse(4.74, 5.09, 10.2, 11.6, t), left)
-        show_strands!(lens(s), p -> mix(in_axis(p .* Vec2f(H / W, 1)), in_figure(p), Float32(left)), size)
-    else
-        ## The strands of the name become the curves, and pass over into the lines of the first plot.
-        share = at - 4
-        fade_plane(0)
-        show_strands!(unwind(share, p -> (in_axis(on_curves(p)) .* 2 .- Vec2f(W, H)) ./ H), in_figure, mix(1.9, 4.0, smooth(0.3, 0.9, share)))
-        new = smooth(0.85, 0.98, share)
-        new > 0 && show_samples!(0)
-        foreach(line -> line.alpha = new, curve_lines)
-        dots.alpha = new
-        threads.alpha = 1 - new
-        fade_curves(smooth(0.45, 1, share))
-    end
-    at < 3 && (dots.alpha = 1)
-    first_caption(smooth(0.2, 1.1, seconds), smooth(2.6, 2.9, seconds))
-    second_caption(smooth(2.9, 3.7, seconds), smooth(6.4, 7.2, seconds))
+# The camera moves from the plot through the tunnel to the name, for `share` from 0 to 1.
+function fly!(share)
+    s = pose(share)
+    t = artclock(s)
+    ## While the camera leaves the plot, the axis fades and the strands spread from it to the whole figure.
+    left = smooth(OPEN, 4.46, t)
+    fade_axis!(1 - left)
+    size = mix(mix(4.27, 1.52, smooth(OPEN, 3.36, t)), 1.9 + 1.1pulse(4.74, 5.09, 10.2, 11.6, t), left)
+    return show_strands!(lens(s), p -> mix(in_axis(p), in_figure(p), Float32(left)), size)
+end
+
+# The strands of the name become the curves, and pass over into the lines of the first plot.
+function unwind!(share)
+    show_strands!(unwind(share, on_curves), in_figure, mix(1.9, 4.0, smooth(0.3, 0.9, share)))
+    fade_axis!(smooth(0.45, 1, share))
+    new = smooth(0.85, 0.98, share)
+    foreach(plot -> plot.alpha = new, (curve_lines..., dots))
+    threads.alpha = 1 - new
     return
 end
 
-record(show!, fig, "trefoil.mp4", 0:(1 / 50):(SECONDS - 1 / 50); framerate = 50, px_per_unit = 2)
+# ## The video
+
+# The number of the first frame after this many seconds.
+frame_at(seconds) = round(Int, FPS * seconds)
+# When each move starts.
+starts = [sum(sum, MOVES[1:(n - 1)]; init = 0.0) + MOVES[n][1] for n in eachindex(MOVES)]
+
+record(fig, "trefoil.mp4", 0:(frame_at(SECONDS) - 1); framerate = FPS, px_per_unit = 2) do frame
+    frame == frame_at(0.2) && play!(() -> caption.text = "Plot millions of points in Julia,", fig, Shader(caption => Shaders.Write); duration = 0.9)
+    frame == frame_at(starts[1]) && next_plot!(spread_samples!, 1)
+    frame == frame_at(starts[2]) && next_plot!(plot_z_over_x!, 2; arc = 1.0f0)
+    frame == frame_at(starts[3]) && next_plot!(gather_on_line!, 3)
+    if frame == frame_at(starts[4])
+        foreach(plot -> plot.visible = false, (dots, plane_line))
+        threads.visible = true
+    elseif frame == frame_at(starts[5])
+        dots.visible = true
+        gather_on_curves!()
+    end
+    share(n) = (frame - frame_at(starts[n])) / (FPS * MOVES[n][2])
+    0 <= share(4) < 1 && fly!(share(4))
+    share(5) >= 0 && unwind!(share(5))
+    caption.alpha = 1 - smooth(6.4, 7.2, frame / FPS)
+end
