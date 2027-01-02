@@ -86,6 +86,14 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
         @test occursin("<title>Three points</title>", read(file, String))
     end
 
+    @testset "`save` writes a figure with `bracket!`, which lacks the attribute `visible`" begin
+        fig, ax, line = lines(0:9, sin)
+        bracket!(ax, 1, 0, 3, 1)
+        file = tempname() * ".html"
+        save(file, fig)
+        @test startswith(read(file, String), "<!doctype html>")
+    end
+
     @testset "A webpage whose figures have hard edges does without the code that smooths" begin
         renderer(; settings...) = mktempdir(folder -> (save(joinpath(folder, "a.html"), lines(1:3); folder, settings...); filesize(joinpath(folder, "viewer.js"))))
         @test renderer(; fxaa = false, gbaa = false) < renderer()

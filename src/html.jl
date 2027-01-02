@@ -219,7 +219,9 @@ presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
 function plot_part(description::Description, @nospecialize(plot::Plot))
     known = get(description.plots, UInt64(objectid(plot)), nothing)
     changes = isnothing(known) || !known.shows ? object() : change_part(description, known)
-    return object(; type = Makie.plotsym(typeof(plot)), visible = plot.visible[], changes..., plots = [plot_part(description, part) for part in plot.plots])
+    ## Some plots that consist of others, such as `bracket!`, lack the attribute.
+    visible = !haskey(plot.attributes, :visible) || plot.visible[]
+    return object(; type = Makie.plotsym(typeof(plot)), visible, changes..., plots = [plot_part(description, part) for part in plot.plots])
 end
 function change_part(description::Description, known::KnownPlot)
     plot = known.plot
