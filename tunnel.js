@@ -23,7 +23,7 @@
     const [n, all] = await rate('everything')
     for (const [p, k] of numbers) if (all.get(k)) say(`PART computation ${k} (${labels.get(p) ?? '?'}): ${(all.get(k) / n).toFixed(1)} times a frame, groups ${sizes.get(k)}`)
     const ran = [...all.keys()]
-    for (const k of ran) { skip.add(k); await rate(`without computation ${k}`); skip.delete(k) }
+    if (!location.search.includes('quick')) for (const k of ran) { skip.add(k); await rate(`without computation ${k}`); skip.delete(k) }
     noDraw = true; await rate('without drawing'); for (const k of ran) skip.add(k)
     await rate('nothing'); noDraw = false; await rate('only drawing')
     say('END')
