@@ -1466,7 +1466,7 @@ end
     count = 300_000
     random = Makie.Random.Xoshiro(1)
     fig = Figure(size = (600, 400))
-    ax = Axis(fig[1, 1]; limits = (0.475, 0.525, 0.3, 0.5))
+    ax = Axis(fig[1, 1]; limits = (0.475, 0.525, 0.15, 0.25))
     lines!(ax, [Point2f(x, 0.5 + 0.3sin(20x + 1) + 0.05randn(random)) for x in range(0, 1; length = count)]; color)
     seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
     @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 100, zip(seen, expected)) < 0.0005 * length(seen)
