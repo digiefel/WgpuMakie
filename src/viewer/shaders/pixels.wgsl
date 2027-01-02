@@ -72,6 +72,8 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
 //
 // TRIAL: in a plane, the layer of a marker says both which marker it is and how near it is, so one number for each pixel is enough.
 fn first_layer() -> u32 { return 65536u * u32(plot.layers.x) + u32(plot.layers.y); }
+const BLOCK = 4;
+fn bound_of(block: vec2i) -> u32 { return (u32(block.y) + MARGIN / 4) * (grid_size().x / 4) + u32(block.x) + MARGIN / 4; }
 fn radii_of() -> vec2f {
   let markerspace = scene.to_clip[u32(plot.markerspace)];
   return 0.25 * plot.filled * abs(plot.scale.xy * plot.size) * scene.size * abs(vec2f(markerspace[0].x, markerspace[1].y)) / markerspace[3].w;
@@ -98,13 +100,11 @@ fn center_at(piece: u32) -> vec2f {
 // of the others are left out after reading a few bounds, however many pixels they cover.
 //
 // Each group takes `BATCH` markers, first lists those with a block left to write, and then shares these among its invocations.
-const BLOCK = 4;
 const EACH = 8u;
 const BATCH = 64u * EACH;
 var<workgroup> kept: atomic<u32>;
 var<workgroup> taken: atomic<u32>;
 var<workgroup> list: array<u32, BATCH>;
-fn bound_of(block: vec2i) -> u32 { return (u32(block.y) + MARGIN / 4) * (grid_size().x / 4) + u32(block.x) + MARGIN / 4; }
 struct Box { middle: vec2f, low: vec2i, high: vec2i }
 fn box_of(piece: u32, radii: vec2f) -> Box {
   let middle = center_at(piece);
@@ -125,6 +125,65 @@ fn start_tiles(box: Box) {
     }
   }
 }
+// A marker wider than a block first looks at the bounds of the tiles of 16 x 16 pixels, each of which is the lowest bound of its blocks.
+fn is_wide() -> bool { return any(2 * radii_of() > vec2f(f32(BLOCK))); }
+fn tile_bound_of(tile: vec2i) -> u32 { return pixel_count() / 16 + u32(tile.y + 1) * tile_grid().x + u32(tile.x + 1); }
+fn raise_tile(tile: vec2i) {
+  let bound = tile_bound_of(tile);
+  var least = 4294967295u;
+  for (var k = 0; k < 16 && least > 0; k++) { least = min(least, atomicLoad(&pixels[bound_of(4 * tile + vec2i(k % 4, k / 4))])); }
+  if (least > atomicLoad(&pixels[bound])) { atomicMax(&pixels[bound], least); }
+}
+fn is_covered(box: Box, own: u32) -> bool {
+  if (is_wide()) {
+    var is_open = false;
+    for (var y = box.low.y / 16; y <= box.high.y / 16 && !is_open; y++) {
+      for (var x = box.low.x / 16; x <= box.high.x / 16; x++) {
+        if (atomicLoad(&pixels[tile_bound_of(vec2i(x, y))]) < own) { is_open = true; break; }
+      }
+    }
+    if (!is_open) { return true; }
+  }
+  for (var y = box.low.y / BLOCK; y <= box.high.y / BLOCK; y++) {
+    for (var x = box.low.x / BLOCK; x <= box.high.x / BLOCK; x++) {
+      if (atomicLoad(&pixels[bound_of(vec2i(x, y))]) < own) { return false; }
+    }
+  }
+  if (is_wide()) {
+    for (var y = box.low.y / 16; y <= box.high.y / 16; y++) {
+      for (var x = box.low.x / 16; x <= box.high.x / 16; x++) {
+        if (atomicLoad(&pixels[tile_bound_of(vec2i(x, y))]) < own) { raise_tile(vec2i(x, y)); }
+      }
+    }
+  }
+  return true;
+}
+// Write a marker into its pixels of a block. If it covers the whole block, its layer is also a bound, and no pixel needs it.
+fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
+  let bound = bound_of(block);
+  let corner = BLOCK * block;
+  if (all(box.low <= corner) && all(box.high >= corner + BLOCK - 1)) {
+    let away = (abs(vec2f(corner) + 2 - box.middle) + 1.5) / radii;
+    if (plot.shape == 1 || dot(away, away) < 1) { atomicMax(&pixels[bound], own); return; }
+  }
+  let low = max(box.low, corner);
+  let size = min(box.high, corner + BLOCK - 1) - low + 1;
+  var has_changed = false;
+  for (var k = 0; k < size.x * size.y; k++) {
+    let place = low + vec2i(k % size.x, k / size.x);
+    if (plot.shape != 1 && !is_inside(vec2f(place) + 0.5 - box.middle, radii)) { continue; }
+    let i = pixel_count() + index_of(place);
+    if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); has_changed = true; }
+  }
+  // A block that a marker leaves as it is may be full. Looking each time takes longer than it saves.
+  if (!has_changed && ((own * 2654435761u) >> 30) == 0) {
+    var least = 4294967295u;
+    for (var k = 0; k < BLOCK * BLOCK && least > 0; k++) {
+      least = min(least, atomicLoad(&pixels[pixel_count() + index_of(corner + vec2i(k % BLOCK, k / BLOCK))]));
+    }
+    if (least > 0) { atomicMax(&pixels[bound], least); }
+  }
+}
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   if (local == 0) { atomicStore(&kept, 0u); atomicStore(&taken, 0u); }
   workgroupBarrier();
@@ -136,19 +195,20 @@ fn start_tiles(box: Box) {
     let own = first_layer() + piece + 1;
     let box = box_of(piece, radii);
     if (any(box.low > box.high)) { continue; }
-    var is_kept = false;
-    for (var y = box.low.y / BLOCK; y <= box.high.y / BLOCK && !is_kept; y++) {
-      for (var x = box.low.x / BLOCK; x <= box.high.x / BLOCK; x++) {
-        if (atomicLoad(&pixels[bound_of(vec2i(x, y))]) < own) { is_kept = true; break; }
-      }
-    }
-    if (is_kept && !shows_nothing(color_at(piece))) { list[atomicAdd(&kept, 1)] = piece; }
+    if (is_covered(box, own)) { continue; }
+    if (!shows_nothing(color_at(piece))) { list[atomicAdd(&kept, 1)] = piece; }
   }
   workgroupBarrier();
   let number = atomicLoad(&kept);
+  let has_tiles = is_wide();
   var own = 0u;
   var box: Box;
+  var tile = vec2i(0);
   var block = vec2i(0);
+  // The blocks of the marker in this tile, and whether all of these were covered.
+  var first = vec2i(0);
+  var last = vec2i(-1);
+  var is_full = true;
   loop {
     if (own == 0) {
       let k = atomicAdd(&taken, 1);
@@ -156,32 +216,30 @@ fn start_tiles(box: Box) {
       let piece = list[k];
       own = first_layer() + piece + 1;
       box = box_of(piece, radii);
-      block = box.low / BLOCK;
+      tile = box.low / 16;
+      first = max(box.low / BLOCK, 4 * tile);
+      last = min(box.high / BLOCK, 4 * tile + 3);
+      block = first;
+      is_full = has_tiles;
       start_tiles(box);
+      if (has_tiles && atomicLoad(&pixels[tile_bound_of(tile)]) > own) { block.y = last.y + 1; is_full = false; }
     }
-    let bound = bound_of(block);
-    if (atomicLoad(&pixels[bound]) < own) {
-      let low = max(box.low, block * BLOCK);
-      let size = min(box.high, block * BLOCK + BLOCK - 1) - low + 1;
-      var has_changed = false;
-      for (var k = 0; k < size.x * size.y; k++) {
-        let place = low + vec2i(k % size.x, k / size.x);
-        if (plot.shape != 1 && !is_inside(vec2f(place) + 0.5 - box.middle, radii)) { continue; }
-        let i = pixel_count() + index_of(place);
-        if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); has_changed = true; }
-      }
-      // A block that a marker leaves as it is may be full. Looking each time takes longer than it saves.
-      if (!has_changed && ((own * 2654435761u) >> 30) == 0) {
-        var least = 4294967295u;
-        for (var k = 0; k < BLOCK * BLOCK && least > 0; k++) {
-          least = min(least, atomicLoad(&pixels[pixel_count() + index_of(block * BLOCK + vec2i(k % BLOCK, k / BLOCK))]));
-        }
-        if (least > 0) { atomicMax(&pixels[bound], least); }
-      }
+    if (block.y <= last.y) {
+      if (atomicLoad(&pixels[bound_of(block)]) < own) { write_block(block, box, radii, own); is_full = false; }
+      block.x++;
+      if (block.x > last.x) { block = vec2i(first.x, block.y + 1); }
     }
-    block.x++;
-    if (block.x > box.high.x / BLOCK) { block = vec2i(box.low.x / BLOCK, block.y + 1); }
-    if (block.y > box.high.y / BLOCK) { own = 0; }
+    if (block.y > last.y) {
+      if (is_full) { raise_tile(tile); }
+      tile.x++;
+      if (tile.x > box.high.x / 16) { tile = vec2i(box.low.x / 16, tile.y + 1); }
+      if (tile.y > box.high.y / 16) { own = 0; continue; }
+      first = max(box.low / BLOCK, 4 * tile);
+      last = min(box.high / BLOCK, 4 * tile + 3);
+      block = first;
+      is_full = has_tiles;
+      if (has_tiles && atomicLoad(&pixels[tile_bound_of(tile)]) > own) { block.y = last.y + 1; is_full = false; }
+    }
   }
 }
 //#else
@@ -268,6 +326,7 @@ fn start_tiles(box: Box) {
   //#if SHAPED
   // The bounds of a tile are 4 x 4 numbers.
   if (local < 16) { pixels[(4 * tile.y + local / 4) * (grid_size().x / 4) + 4 * tile.x + local % 4] = 0; }
+  if (local == 0) { pixels[pixel_count() / 16 + tile.y * tile_grid().x + tile.x] = 0; }
   //#end
   if (local == 0) { pixels[number_of(tile)] = 0; }
   if (local == 0 && group.x == 0) { pixels[list + tile_count()] = 0; }
@@ -384,7 +443,8 @@ struct Corner { @builtin(position) at: vec4f }
 //#if SHAPED
 @fragment fn fs(in: Corner) -> Painted {
   let place = vec2i(in.at.xy - scene.corner);
-  let layer = pixels[pixel_count() + index_of(place)];
+  // A bound is the layer of a marker that covers the whole block, or no more than the lowest in it.
+  let layer = max(pixels[pixel_count() + index_of(place)], pixels[bound_of(place / BLOCK)]);
   // The highest layer of a plot before this one, or of one after it.
   if (layer <= first_layer() || layer > first_layer() + position_count()) { discard; }
   let marker = layer - 1 - first_layer();
