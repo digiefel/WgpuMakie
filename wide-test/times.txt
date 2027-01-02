@@ -1,6 +1,8 @@
 # 200 plots with random properties on an M1 Pro, 2 January 2027: ms per frame, as a window draws them. `julia wide.jl list 1 200` prints the same properties.
 # own: dede6c2 as it draws by itself | julia: the part of it that passes in Julia, where Julia changes the plot | whole: dede6c2, every plot drawn whole |
 # trial: e33c8d3, only for the 7 plots that it draws in another way. 8.3 ms is a refresh of a screen with 120 Hz. n is the number of points of each plot.
+# CASE 123: dede6c2 (also in the older first table), aaa and ftbc don't draw the plot after the first frame, a fault of PR 184: an opaque linesegments! in 2D with one width and a million segments or more
+# disappears. So about 1.8 ms is the time of a plot that is missing. The whole plot takes 47 ms with dede6c2 drawn whole, and 14 ms with gbaa. No other of the 200 plots has these properties.
 case | own | julia | whole | trial | properties
 1 | 10.03 | 1.51 | 11.45 | - | kind=lines space=2 plots=2 axes=1 n=312088 place=one_heap order=in_blocks marker=cross size=9.8 size_each=false width=2 stroke=false color=each alpha=1.0 below=image above=nothing change=pan window=1728x1084 px=2
 2 | 20.42 | - | 117.00 | - | kind=lines space=2 plots=5 axes=1 n=174722 place=one_heap order=by_x marker=rect size=13.3 size_each=false width=5 stroke=false color=each alpha=1.0 below=image above=text change=play window=1728x1084 px=2

@@ -2,6 +2,8 @@
 # dede6c2: timed again beside the others | aaa: 809222c (claude/ftbc-on-aaa) with its default settings, ftbc = false | ftbc: the same with ftbc = true
 # gbaa: 8ef73ee (the same branch, newer) with aaa = false, gbaa = true, fxaa = true, ftbc = false, timed later, in turns with "dede6c2 again"
 # A julia column is the part of the time before it that passes in Julia. 8.3 ms is a refresh of a screen with 120 Hz. n is the number of points of each plot.
+# CASE 123: dede6c2 (also in the older first table), aaa and ftbc don't draw the plot after the first frame, a fault of PR 184: an opaque linesegments! in 2D with one width and a million segments or more
+# disappears. So about 1.8 ms is the time of a plot that is missing. The whole plot takes 47 ms with dede6c2 drawn whole, and 14 ms with gbaa. No other of the 200 plots has these properties.
 case | dede6c2 | julia | aaa | julia | ftbc | julia | dede6c2 again | julia | gbaa | julia | properties
 1 | 9.25 | 1.86 | 11.65 | 1.06 | 11.01 | 1.99 | 8.53 | 1.51 | 8.11 | 1.35 | kind=lines space=2 plots=2 axes=1 n=312088 place=one_heap order=in_blocks marker=cross size=9.8 size_each=false width=2 stroke=false color=each alpha=1.0 below=image above=nothing change=pan window=1728x1084 px=2
 2 | 18.91 | 1.50 | 77.58 | 0.68 | 19.83 | 1.45 | 18.93 | 1.37 | 17.29 | 0.68 | kind=lines space=2 plots=5 axes=1 n=174722 place=one_heap order=by_x marker=rect size=13.3 size_each=false width=5 stroke=false color=each alpha=1.0 below=image above=text change=play window=1728x1084 px=2
