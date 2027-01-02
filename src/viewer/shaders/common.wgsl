@@ -314,7 +314,7 @@ struct Painted {
   //#if DEPTH
   @builtin(frag_depth) depth: f32,
   //#end
-  //#if HARD
+  //#if ROUND
   //#if SAMPLES
   // Which of the four samples of the pixel get the color.
   @builtin(sample_mask) mask: u32,

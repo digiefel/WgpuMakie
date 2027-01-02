@@ -38,14 +38,26 @@ struct Corner {
   @location(2) @interpolate(linear) across: f32,
   //#else
   // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
+  //#if SAMPLES
+  @location(2) @interpolate(linear, sample) within: vec3f,
+  //#else
   @location(2) @interpolate(linear) within: vec3f,
+  //#end
   // The length of the segment.
   @location(3) @interpolate(flat) length: f32,
   // Where the line stops at the first point and at the second one: see `halfway`.
+  //#if SAMPLES
+  @location(4) @interpolate(linear, sample) stops: vec4f,
+  //#else
   @location(4) @interpolate(linear) stops: vec4f,
+  //#end
   //#if DASHES
   // The place in the pattern of the dashes, counted in periods.
+  //#if SAMPLES
+  @location(5) @interpolate(linear, sample) periods: f32,
+  //#else
   @location(5) @interpolate(linear) periods: f32,
+  //#end
   //#end
   //#end
 }
@@ -232,12 +244,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let past = select(vec2f(0), half * plot.cap, is_straight);
   for (var e = 0u; e < 2; e++) {
     let joint = ends[e];
-    //#if SAMPLES
-    // All four samples of a pixel get its share, so the rectangle covers all of them.
-    let wide = half[e] + 1.2072;
-    //#else
     let wide = half[e] + 0.5;
-    //#end
     let away = select(-1.0, 1.0, e == 1);
     if (select(has_before && a_shows, has_after && b_shows, e == 1)) {
       let other = to_clip(point_at(select(i - 1, i + 2, e == 1)));
@@ -257,7 +264,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
         is_sharp[e] = true;
       }
     }
-    ends[e] += across * side * wide + along * away * select(wide, wide - half[e] + past[e], is_straight[e]);
+    ends[e] += across * side * wide + along * away * select(wide, 0.5 + past[e], is_straight[e]);
   }
   if (any(directions[0] != vec2f(0)) && any(directions[1] != vec2f(0))) {
     along = normalize(directions[0] + directions[1]);
@@ -404,17 +411,7 @@ fn edges_of_dashes(in: Corner) -> f32 {
   //#else
   var share = share_of(in);
   //#if HARD
-  //#if SAMPLES
-  // As many of the four samples get the color as the line covers of the pixel.
-  out.mask = 15;
-  if (uses(HARD)) {
-    out.mask = (1u << u32(round(4 * share))) - 1;
-    if (out.mask == 0) { discard; }
-    share = 1;
-  }
-  //#else
   if (uses(HARD)) { if (share < 0.5) { discard; } share = 1; }
-  //#end
   //#end
   color.a *= share;
   //#if PAINTED
