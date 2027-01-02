@@ -18,10 +18,14 @@ struct Corner {
 //#else
 struct Corner {
   @builtin(position) @invariant at: vec4f,
+  //#if ROUND
+  @location(0) uv: vec2f,
+  //#else
   //#if SAMPLES
   @location(0) @interpolate(perspective, sample) uv: vec2f,
   //#else
   @location(0) uv: vec2f,
+  //#end
   //#end
   @location(1) @interpolate(flat) piece: u32,
   // The size of the rectangle in pixels.
@@ -371,11 +375,24 @@ fn fill_color(in: Corner) -> vec4f {
   return final_color(given);
 }
 
+//#if ROUND
+const SAMPLE_PLACES = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(-0.375, 0.125), vec2f(0.125, 0.375));
+//#end
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if ROUND
+  //#if SAMPLES
+  // Which of the four samples of the pixel the circle covers. Their places are the same on all graphics cards.
+  out.mask = 0;
+  for (var k = 0u; k < 4; k++) {
+    let away = (in.at.xy + SAMPLE_PLACES[k] - in.circle.xy) * in.circle.zw;
+    if (dot(away, away) < 1) { out.mask |= 1u << k; }
+  }
+  if (out.mask == 0) { discard; }
+  //#else
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
+  //#end
   //#if EDGES
   out.color = vec4f(in.color.rgb, edges_of_circle(in.at.xy - in.circle.xy, 1 / in.circle.zw));
   //#else
