@@ -157,7 +157,7 @@ class Scene {
     if (!this.#camera) fail(NOT_MOVABLE)
     check('This scene', values, this.#known)
     Object.assign(this, values)
-    const { number, settings } = this.#camera, { numbers } = this.#makie(settings)
+    const { number, is_perspective, clipping } = this.#camera, { numbers } = this.limits ? this.#compute('camera_flat') : this.#compute('camera', is_perspective, clipping)
     const matrices = { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
     this.#viewer.core.take(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), this.#viewer.state)
   }
@@ -210,26 +210,26 @@ class Scene {
   /** Show all data of a 3D scene from the same side, as `center!(scene)` does. */
   center() {
     if (this.limits) fail('A flat scene has no center.')
-    this.#move(this.#camera?.settings.replace('camera', 'center'), ...this.#camera?.box ?? [])
+    this.#move('center', this.#camera?.is_perspective, this.#camera?.clipping, ...this.#camera?.box ?? [])
   }
   /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
   get unit() {
     const [, , width, height] = this.area, { limits } = this
     if (limits) return [(limits[1] - limits[0]) / width, (limits[3] - limits[2]) / height]
-    const { result } = this.#makie('unit', this.#camera?.is_perspective)
+    const { result } = this.#compute('unit', this.#camera?.is_perspective)
     return [result, result]
   }
 
   #move(name, ...given) {
-    const { numbers } = this.#makie(name, ...given), moved = {}
+    const { numbers } = this.#compute(name, ...given), moved = {}
     let at = 0
     for (const name of this.#known) moved[name] = this[name].length ? [...numbers.subarray(at, at += this[name].length)] : numbers[at++]
     this.#camera.lens = [...numbers.subarray(at, at + this.#camera.lens.length)]
     this.change(moved)
   }
 
-  // Call a function of `gen/core/makie.jl`, which finds the camera at the start of `numbers` and changes them.
-  #makie(name, ...given) {
+  // Call a function of `gen/core/cameras.jl`, which finds the camera at the start of `numbers` and changes them.
+  #compute(name, ...given) {
     if (!this.#camera) fail(NOT_MOVABLE)
     return this.#viewer.camera(name, [...this.#known.flatMap(name => this[name]), ...this.#camera.lens, this.area[2], this.area[3]], given)
   }
@@ -360,14 +360,14 @@ const isClear = color => color instanceof Uint8Array ? color.some((value, i) => 
 const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
 const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
 
-// Makie's functions for a camera. They read and write the numbers in their memory: see `gen/core/makie.jl`.
-function cameraOf(makie) {
+// The functions for a camera. They read and write the numbers in their memory: see `gen/core/cameras.jl`.
+function cameraOf(core) {
   // The core also asks for new memory when it needs some, so this page of 65536 bytes stays free for the camera.
-  const place = makie.memory.grow(1) * 65536
+  const place = core.memory.grow(1) * 65536
   return (name, camera, given) => {
-    const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
+    const numbers = new Float64Array(core.memory.buffer, place, core.camera_numbers())
     numbers.set(camera)
-    return { result: makie[name](place, ...given), numbers }
+    return { result: core[name](place, ...given), numbers }
   }
 }
 
