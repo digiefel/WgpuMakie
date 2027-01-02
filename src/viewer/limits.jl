@@ -6,7 +6,7 @@
 #     points of the plot ──▶ `limits.wgsl` ──▶ buffer `LIMITS_FOUND` ──▶ host
 #     10,000,000                               28 bytes
 #
-# A line with many points has a box around each block of 16 to 4096 points, for its drawing: see `thinning.wgsl`. For such a line, the shader looks at
+# A line that is drawn with fewer points has a box around each block of 16 to 4096 points, for its drawing: see `thinning.wgsl`. For such a line, the shader looks at
 # the boxes, and at single points only near the two values of x.
 
 const LIMITS_WORDS = 7
@@ -32,7 +32,7 @@ function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, ri
         pipeline = pipeline_for!(core, plot, kind, FINDS_LIMITS, features)
         group!(list, LIMITS_GROUP, pipeline, resources!(core, plot, kind, features))
         compute!(list)
-        dispatch!(list, pipeline, LIMITS_GROUP, has_blocks ? cld(plot.selection.count, 64POINTS_IN_BLOCK) : cld(count_pieces(core, plot), TESTED))
+        dispatch!(list, pipeline, LIMITS_GROUP, has_blocks ? cld(parts_of(plot), 64) : cld(count_pieces(core, plot), TESTED))
     end
     finish!(list)
     core.finished = true

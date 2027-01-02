@@ -103,6 +103,7 @@ struct Roles <: Record
     first_model::Small{UInt8}
     ball::Small{UInt8}
     has::Small{UInt8}
+    slots::Small{UInt8}
 end
 
 # A kind of plot. All pieces of a plot share `rows` rows of 4 values. Two of its fields are vectors while
@@ -189,6 +190,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("faintest", 1, 0),
     # 1 if the shader makes no soft edges, because the user has turned them off.
     Attribute("hard_edges", 1, 0),
+    # The first slot of a line that is drawn with fewer points, and how many it has, both divided by 64: see `thinning.wgsl`.
+    Attribute("slots", 2, 0),
 ], marked_text("lines.wgsl"), CUT | VALUES | WORLD)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
@@ -464,7 +467,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
@@ -510,7 +513,7 @@ function added_buffers(features::Features)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)

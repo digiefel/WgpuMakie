@@ -62,47 +62,19 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a line needs only some of its points, `list` has them: their count, and then their numbers.
+// The points to draw. If a line needs only some of its points, `list` has them from its first slot on: their count, and then their numbers. See `thinning.wgsl`.
 fn point_count() -> u32 {
   //#if THINNED
-  if (uses(THINNED)) { return list[0]; }
+  if (uses(THINNED)) { return list[64 * u32(plot.slots.x)]; }
   //#end
   return position_count();
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) {
-    if (i >= MOST_LISTED && position_count() > 2 * MOST_LISTED) { return unlisted_point(i); }
-    return list[1 + i];
-  }
+  if (uses(THINNED)) { return list[64 * u32(plot.slots.x) + 1 + i]; }
   //#end
   return i;
 }
-//#if THINNED
-// The list of a line with more than twice as many points has room for these, as in `lists.wgsl`.
-const MOST_LISTED = 1048576u;
-// The point `i` of those to draw, by the bits of all points.
-fn unlisted_point(i: u32) -> u32 {
-  let starts = 1 + MOST_LISTED;
-  let groups = (position_count() + 1023) / 1024;
-  // The last group that starts at `i` or before it.
-  var group = 0u;
-  var end = groups;
-  while (end - group > 1) {
-    let middle = (group + end) / 2;
-    if (list[starts + middle] <= i) { group = middle; } else { end = middle; }
-  }
-  var left = i - list[starts + group];
-  for (var word = 32 * group; word < 32 * group + 32; word++) {
-    var bits = list[starts + groups + word];
-    let count = countOneBits(bits);
-    if (left >= count) { left -= count; continue; }
-    for (; left > 0; left--) { bits &= bits - 1; }
-    return 32 * word + firstTrailingBit(bits);
-  }
-  return 0;
-}
-//#end
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));

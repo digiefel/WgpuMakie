@@ -65,7 +65,8 @@ struct Selection <: Record
     # Whether the first list has the visible pieces by their places on the screen, and those that are missing first: see `sorted.wgsl`. Then there is no second list.
     is_sorted::Bool
     bits::UInt32
-    blocks::UInt32
+    # The pixels of markers that are drawn as pixels.
+    pixels_buffer::UInt32
     lists::NTuple{2, UInt32}
     draws::UInt32
     test::UInt32
@@ -80,6 +81,24 @@ end
 # piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
 @enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST FARTHEST_FIRST GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
+
+# Lines that are drawn with fewer points, whose points one computation chooses: see `place_lines!` in `large.jl`.
+struct Search <: Record
+    # How many lines the searches before it have, how many it has, and how many times 64 slots.
+    before::Int
+    lines::Int
+    slots::Int
+    # What the computation knows of each line, `LINE_WORDS` words, and whether one of them changed.
+    words::Items{UInt32}
+    has_changed::Bool
+    # The buffers of `thinning.wgsl`, and their group.
+    table::UInt32
+    blocks::UInt32
+    bits::UInt32
+    list::UInt32
+    draws::UInt32
+    group::UInt32
+end
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -200,6 +219,11 @@ struct Plot <: Record
     holder::Int
     sharing::UInt64
     selection::Selection
+    # For a line that is drawn with fewer points, the number of its `Search`, and its number among the lines of all searches, or 0. `slots` is the first of its slots
+    # and how many it has, both divided by 64.
+    search::Int
+    line::Int
+    slots::NTuple{2, Int}
     # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
     letters::Int
     # How many strings a text has.
@@ -534,6 +558,11 @@ struct Core <: Record
     group_plots::Items{Int}
     # How the see-through plots of each scene with depth are sorted: see `order.jl`.
     orderings::Items{At{Ordering}}
+    # The searches for the lines of the figure `searched`, how many lines that are, and how often they got new places: see `place_lines!` in `large.jl`.
+    searches::Items{At{Search}}
+    searched::At{Figure}
+    searched_lines::Int
+    placings::Int
     # The buffers that the last commands read for the last time. The next list drops them, because the graphics card gets the commands only at their end.
     unused::Items{UInt32}
     # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
@@ -565,7 +594,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{At{Search}}(region), At{Figure}(0), 0, 0, Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
     push!(core.states, figure)
     return core
 end
@@ -813,7 +842,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, 0, 0, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, 0, 0, selection, 0, 0, (0, 0), 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
