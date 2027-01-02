@@ -39,7 +39,7 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const { files, messages, arrays, parts, ...figure } = await readPage(source), state = ++count
+      const { files, messages, arrays, parts, ...figure } = await readWebpage(source), state = ++count
       needs(parts)
       const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
       const missing = files.filter(file => !isThere(file))
@@ -377,10 +377,10 @@ const get = async (url, settings) => { const answer = await fetch(url, settings)
 
 // An HTML file of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
 // in files of their own, and `files` has the number and the address of each, and how many bytes an entry has.
-async function readPage(source) {
-  const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
-  const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
-  const structure = page.getElementById('structure'), description = page.getElementById('description')
+async function readWebpage(source) {
+  const isDocument = source instanceof Document, url = isDocument ? source.baseURI : new URL(source, document.baseURI)
+  const webpage = isDocument ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
+  const structure = webpage.getElementById('structure'), description = webpage.getElementById('description')
   if (!structure || !description) fail(`${url} is not a figure that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, { file, width }]) => [Number(number), new URL(file, url).href, width]) }

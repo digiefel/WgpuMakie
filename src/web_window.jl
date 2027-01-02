@@ -1,6 +1,6 @@
 # # Figures in a browser
 #
-# A browser, or a webview inside another app, draws a figure with the same core as a window does, compiled to WebAssembly. `web/page.js` is its side of this file:
+# A browser, or a webview inside another app, draws a figure with the same core as a window does, compiled to WebAssembly. `web/window.js` is its side of this file:
 #
 #     Julia                                                               browser
 #       │ display: the whole figure ─────────────────────────────────────▶ │ draws it
@@ -8,7 +8,7 @@
 #       │ what changed in the figure, such as the limits of an axis ─────▶ │ draws it again
 #       │ ◀───────────────────────── confirm!: it has the first 2 messages │
 #
-# For Julia, a `Page` is a window of a [`Screen`](@ref). It has no screen whose refreshes could say when to look for changes, so
+# For Julia, a `WebWindow` is a window of a [`Screen`](@ref). It has no screen whose refreshes could say when to look for changes, so
 # a timer does.
 #
 # A message takes a while to the browser, and its confirmation takes a while back. So Julia sends the next changes before the browser has
@@ -23,7 +23,7 @@
 # Then Julia lets fewer messages be under way, so that what shows stays close to what the user does (see `confirm!`).
 
 "A figure in a browser: `send` gets the bytes of each message for it."
-mutable struct Page
+mutable struct WebWindow
     const send::Any
     # Its size in pixels, and how many of them a point has.
     width::Int
@@ -51,79 +51,82 @@ mutable struct Page
     is_calm::Bool
 end
 # It has no size until it opens.
-Page(send, width = 0, height = 0) = Page(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing, false)
+WebWindow(send, width = 0, height = 0) = WebWindow(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing, false)
 
-"The times per second that Julia looks for changes of a figure in a browser."
-const PAGE_RATE = 60
+"""
+How many times per second a figure in a browser gets a tick for its animations, and its changes are sent if it has any. Makie says when something
+changes, and the changes wait for the next of these moments, so that many at once make one message.
+"""
+const WEB_RATE = 60
 
-function Base.getproperty(page::Page, name::Symbol)
-    name === :is_drawn && return page.drawn >= page.sent
+function Base.getproperty(window::WebWindow, name::Symbol)
+    name === :is_drawn && return window.drawn >= window.sent
     ## JavaScript tells the developer about a failure, in the console of the browser.
     name === :has_failed && return false
-    return getfield(page, name)
+    return getfield(window, name)
 end
-Base.isopen(page::Page) = !isnothing(page.timer)
+Base.isopen(window::WebWindow) = !isnothing(window.timer)
 # Changes wait while enough messages are under way. So a slow browser skips frames.
-function look_again!(page::Page)
-    @lock(page.lock, length(page.under_way) < page.allowed) || return
-    page.refreshed = true
-    notify(page.look)
+function look_again!(window::WebWindow)
+    @lock(window.lock, length(window.under_way) < window.allowed) || return
+    window.refreshed = true
+    notify(window.look)
     return
 end
-open!(page::Page) = (page.timer = Timer(_ -> look_again!(page), 0; interval = 1 / PAGE_RATE); page)
-function Base.close(page::Page)
-    isnothing(page.timer) || close(page.timer)
-    page.timer = nothing
-    notify(page.look)
+open!(window::WebWindow) = (window.timer = Timer(_ -> look_again!(window), 0; interval = 1 / WEB_RATE); window)
+function Base.close(window::WebWindow)
+    isnothing(window.timer) || close(window.timer)
+    window.timer = nothing
+    notify(window.look)
     return
 end
 # The webpage chooses the size of the figure.
-Base.resize!(page::Page, width, height) = page
+Base.resize!(window::WebWindow, width, height) = window
 # The next figure takes the size that the browser gave to the one before.
-fit!(page::Page, screen, scene) = (@lock page.lock push!(page.events, Desktop.Resized(page.width, page.height)); nothing)
-wants_less_motion(page::Page) = page.is_calm
-function Desktop.events!(page::Page)
-    return @lock page.lock begin
-        page.taken = page.steps
-        splice!(page.events, eachindex(page.events))
+fit!(window::WebWindow, screen, scene) = (@lock window.lock push!(window.events, Desktop.Resized(window.width, window.height)); nothing)
+wants_less_motion(window::WebWindow) = window.is_calm
+function Desktop.events!(window::WebWindow)
+    return @lock window.lock begin
+        window.taken = window.steps
+        splice!(window.events, eachindex(window.events))
     end
 end
 
 "The figure in a browser. An empty description makes the browser forget the one before."
-mutable struct PageFigure
-    const page::Page
+mutable struct WebFigure
+    const window::WebWindow
     # The text that is selected where the user types, as the browser knows it, or nothing if the user doesn't type.
     selected::Union{Nothing, String}
 end
-function new_drawing(page::Page)
-    page.sent > 0 && send!(page, UInt8[0, 0, 0, 0])
-    return PageFigure(page, nothing)
+function new_drawing(window::WebWindow)
+    window.sent > 0 && send!(window, UInt8[0, 0, 0, 0])
+    return WebFigure(window, nothing)
 end
-Base.close(::PageFigure) = nothing
-Desktop.show!(::Page, figure) = nothing
-wake(::Page) = nothing
+Base.close(::WebFigure) = nothing
+Desktop.show!(::WebWindow, figure) = nothing
+wake(::WebWindow) = nothing
 wake(::Desktop.Window) = Desktop.wake()
-Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with_arrays(view(bytes, 1:last), arrays))
+Desktop.tell!(figure::WebFigure, bytes, arrays; last) = send!(figure.window, with_arrays(view(bytes, 1:last), arrays))
 # Four zeros in place of the messages, then 1 if the user types and 0 otherwise, and the selected text, as `typing.js` reads them.
-function tell_typing!(page::Page, figure::PageFigure, selected)
+function tell_typing!(window::WebWindow, figure::WebFigure, selected)
     figure.selected == selected && return
     figure.selected = selected
-    return send!(page, [zeros(UInt8, 4); !isnothing(selected); codeunits(something(selected, ""))])
+    return send!(window, [zeros(UInt8, 4); !isnothing(selected); codeunits(something(selected, ""))])
 end
 tell_typing!(::Union{Nothing, Desktop.Window}, _, _) = nothing
-# If `send` fails, for example because the connection is gone, the `Page` is closed. The figures in other browsers and windows go on.
-function send!(page::Page, bytes)
-    isopen(page) || return
-    @lock page.lock begin
-        page.sent += 1
-        push!(page.under_way, (time(), isempty(page.under_way)))
+# If `send` fails, for example because the connection is gone, the `WebWindow` is closed. The figures in other browsers and windows go on.
+function send!(window::WebWindow, bytes)
+    isopen(window) || return
+    @lock window.lock begin
+        window.sent += 1
+        push!(window.under_way, (time(), isempty(window.under_way)))
     end
     try
         ## `send` can be newer than the task that shows the figures.
-        Base.invokelatest(page.send, bytes)
+        Base.invokelatest(window.send, bytes)
     catch error
         @error "Failed to send a figure to the browser, so the figure is closed" exception = (error, catch_backtrace())
-        close(page)
+        close(window)
     end
     return
 end
@@ -132,41 +135,41 @@ end
 
 # An event has 4 numbers of 64 bits: its kind, a code, x and y. The kinds are those of a window (`MEANINGS` in `window.jl`), except for
 # files, and 0, which gives the pixels of a point, and whether the user wants less motion.
-const PAGE_EVENTS = (1:7..., 9:12...)
+const WEB_EVENTS = (1:7..., 9:12...)
 # The kind of the entry after the steps of the fingers, whose code is the number of the last one: see `move.jl` of the core.
 const STEPS = 13
-function receive!(page::Page, bytes::AbstractVector{UInt8})
+function receive!(window::WebWindow, bytes::AbstractVector{UInt8})
     numbers = reinterpret(Float64, collect(bytes))
-    @lock page.lock for i in 1:4:(length(numbers) - 3)
+    @lock window.lock for i in 1:4:(length(numbers) - 3)
         kind, code = round(Int, numbers[i]), round(Int, numbers[i + 1])
         if kind == 0
-            page.scale, page.is_calm = numbers[i + 2], numbers[i + 3] == 1
+            window.scale, window.is_calm = numbers[i + 2], numbers[i + 3] == 1
         elseif kind == STEPS
-            page.steps = code
-        elseif kind in PAGE_EVENTS
+            window.steps = code
+        elseif kind in WEB_EVENTS
             event = Desktop.MEANINGS[kind](Desktop.GivenEvent(kind, code, numbers[i + 2], numbers[i + 3], C_NULL))
-            event isa Desktop.Resized && ((page.width, page.height) = (event.width, event.height))
+            event isa Desktop.Resized && ((window.width, window.height) = (event.width, event.height))
             ## A closed screen keeps only the size, for its next figure.
-            isopen(page) && push!(page.events, event)
+            isopen(window) && push!(window.events, event)
         end
     end
-    look_again!(page)
+    look_again!(window)
     return
 end
 # The browser has drawn the first `count` messages. If they took hardly longer than a message that travels alone, one more can be under way
 # for each. Otherwise some waited for others, and half as many can be under way.
-function confirm!(page::Page, count::Integer; now = time())
-    @lock page.lock begin
-        page.drawn = max(page.drawn, Int(count))
-        while length(page.under_way) > max(page.sent - page.drawn, 0)
-            sent, is_alone = popfirst!(page.under_way)
+function confirm!(window::WebWindow, count::Integer; now = time())
+    @lock window.lock begin
+        window.drawn = max(window.drawn, Int(count))
+        while length(window.under_way) > max(window.sent - window.drawn, 0)
+            sent, is_alone = popfirst!(window.under_way)
             ## A message that travels alone can be slow by chance, for example because the computer is busy. Then the next faster one,
             ## alone or with others, tells the time better.
-            page.alone = is_alone ? now - sent : min(page.alone, now - sent)
-            waited = now - sent > 1.25 * page.alone + 2 / PAGE_RATE
-            page.allowed = waited ? max(page.allowed ÷ 2, 1) : min(page.allowed + 1, PAGE_RATE)
+            window.alone = is_alone ? now - sent : min(window.alone, now - sent)
+            waited = now - sent > 1.25 * window.alone + 2 / WEB_RATE
+            window.allowed = waited ? max(window.allowed ÷ 2, 1) : min(window.allowed + 1, WEB_RATE)
         end
     end
-    look_again!(page)
+    look_again!(window)
     return
 end

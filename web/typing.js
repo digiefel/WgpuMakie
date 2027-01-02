@@ -17,7 +17,7 @@ const CLIPBOARD = /^(key)?[xv]$/i
 // These shortcuts would change the text field of the browser, which is not the text that the user sees.
 const EDITING = /^key[ayz]$/i
 
-/** Whether `message` of Julia says whether the user types: see `tell_typing!` in `page.jl`. */
+/** Whether `message` of Julia says whether the user types: see `tell_typing!` in `web_window.jl`. */
 export const isAboutTyping = message => message.length > 4 && new DataView(message.buffer, message.byteOffset).getUint32(0, true) === 0
 
 /** Add the text field for the figure in `canvas`. */

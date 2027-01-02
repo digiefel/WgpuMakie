@@ -1,6 +1,6 @@
 # The library of the viewer: it writes commands as the core in Julia does, runs them with wgpu, and draws into pictures and windows.
 #
-# The shaders in the folder `desktop` are those of the experiment of 22 December, which draws an axis in a web page.
+# The shaders in the folder `desktop` are those of the experiment of 22 December, which draws an axis in a webpage.
 using Libdl, Test
 using WgpuMakie
 using WgpuMakie: Desktop, Description, describe!

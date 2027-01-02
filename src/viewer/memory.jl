@@ -2,7 +2,7 @@
 #
 # The core manages its memory itself. Julia's garbage collector, which stops all code from time to time to find memory that
 # nothing uses any more, never has anything to do for it. So a frame is never interrupted, and the core also runs where there
-# is no garbage collector: in a library for programs without Julia, and in a web page.
+# is no garbage collector: in a library for programs without Julia, and in a webpage.
 #
 # The host gives memory in large *blocks*. A *region* cuts them into pieces, and gets all its pieces back at once when it is
 # emptied:
@@ -20,7 +20,7 @@
 # code shorter: WebAssembly wants each address with 32 bits, so it had to shorten all others.
 const Address = isdefined(parentmodule(@__MODULE__), :ADDRESS) ? parentmodule(@__MODULE__).ADDRESS : UInt64
 
-"Ask the host for `bytes` bytes of memory, at an address that is a multiple of 16. A web page has its own method."
+"Ask the host for `bytes` bytes of memory, at an address that is a multiple of 16. A webpage has its own method."
 take(bytes::Int) = Address(Libc.malloc(bytes))
 "Give a block back to the host."
 let_go(block::Address) = Libc.free(Ptr{Cvoid}(block))

@@ -44,7 +44,7 @@ Base.getindex(fixed::Fixed) = fixed.value
 Makie.to_value(fixed::Fixed) = fixed.value
 Makie.to_value(::Setting{value}) where {value} = value
 
-struct PageCamera{Settings, Controls}
+struct WebCamera{Settings, Controls}
     settings::Settings
     controls::Controls
     eyeposition::Place{Vec3d}
@@ -78,24 +78,24 @@ function Base.setindex!(limits::Limits, area::Rect2d)
     foreach((i, value) -> Place{Float64}(limits.address, i)[] = value, 0:3, (left, right, low, high))
     return area
 end
-struct PageCamera2D
+struct WebCamera2D
     area::Limits
     last_area::Unused
 end
 
-struct PageScene
+struct WebScene
     size::Place{Vec2d}
     camera::Matrices
     ## The place of the mouse, counted from the lower left corner of the scene.
     mouse::Vec2d
 end
-PageScene(size, camera) = PageScene(size, camera, Vec2d(0))
-Base.size(scene::PageScene) = Tuple(scene.size[])
-Base.size(scene::PageScene, i) = scene.size[][i]
-Makie.viewport(scene::PageScene) = Fixed(Rect2d(Vec2d(0), scene.size[]))
-Makie.mouseposition_px(scene::PageScene) = scene.mouse
-Makie.widths(scene::PageScene) = scene.size[]
-Makie.camera(scene::PageScene) = scene.camera
+WebScene(size, camera) = WebScene(size, camera, Vec2d(0))
+Base.size(scene::WebScene) = Tuple(scene.size[])
+Base.size(scene::WebScene, i) = scene.size[][i]
+Makie.viewport(scene::WebScene) = Fixed(Rect2d(Vec2d(0), scene.size[]))
+Makie.mouseposition_px(scene::WebScene) = scene.mouse
+Makie.widths(scene::WebScene) = scene.size[]
+Makie.camera(scene::WebScene) = scene.camera
 
 # Give `f` a method for these types with the code of the method that it has for `types`. The arguments after `new_types` stay as they are.
 function copy_method!(f, types, new_types)
@@ -110,23 +110,23 @@ function copy_method!(f, types, new_types)
     signature.args[1] = GlobalRef(parentmodule(f), nameof(f))
     return Core.eval(parentmodule(f), source)
 end
-copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
-copy_method!(Makie.update_cam!, (Scene, Camera3D, Rect, Bool), (PageScene, PageCamera))
-copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
+copy_method!(Makie.update_cam!, (Scene, Camera3D), (WebScene, WebCamera))
+copy_method!(Makie.update_cam!, (Scene, Camera3D, Rect, Bool), (WebScene, WebCamera))
+copy_method!(Makie.update_cam!, (Scene, Camera2D), (WebScene, WebCamera2D))
 
 # What a `Camera3D` says about the keys that keep a movement to one axis. JavaScript knows which keys are down, and gives 1 for each of these that is.
 axis_keys(x::UInt32, y::UInt32, z::UInt32) = (fix_x_key = Fixed(x == 1), fix_y_key = Fixed(y == 1), fix_z_key = Fixed(z == 1))
-Makie.ispressed(::PageScene, is_down::Bool) = is_down
-copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera))
-copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (PageScene, PageCamera))
-copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (PageScene, PageCamera))
+Makie.ispressed(::WebScene, is_down::Bool) = is_down
+copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (WebScene, WebCamera))
+copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (WebScene, WebCamera))
+copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (WebScene, WebCamera))
 
 matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
-camera(numbers::Address, settings, controls = (;)) = PageCamera(settings, controls, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
+camera(numbers::Address, settings, controls = (;)) = WebCamera(settings, controls, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
     Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
-space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
-camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
-flat(numbers::Address) = PageCamera2D(Limits(numbers), Unused())
+space(numbers::Address, mouse = Vec2d(0)) = WebScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
+camera_flat(numbers::Address) = (Makie.update_cam!(WebScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
+flat(numbers::Address) = WebCamera2D(Limits(numbers), Unused())
 
 # One function for each pair of settings that a camera can have, for example `camera_perspective_adaptive`.
 const PROJECTIONS = (perspective = Makie.Perspective, orthographic = Makie.Orthographic)

@@ -33,7 +33,7 @@ end
 """
     web_viewer_folder() -> String
 
-The folder of the web viewer. A webpage imports `page.js` from it to draw figures, which loads `core.wasm`.
+The folder of the web viewer. A webpage imports `window.js` from it to draw figures, which loads `core.wasm`.
 """
 function web_viewer_folder()
     built = joinpath(pkgdir(@__MODULE__), "web")

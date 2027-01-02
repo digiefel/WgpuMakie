@@ -81,7 +81,7 @@ jobs:
           version: "1.13"
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
-      - run: tar -czf wgpu-makie-web.tar.gz -C web page.js pixels.js gestures.js typing.js control.js core.js host.js figures.js core.wasm core.json
+      - run: tar -czf wgpu-makie-web.tar.gz -C web window.js pixels.js gestures.js typing.js control.js core.js host.js figures.js core.wasm core.json
       - uses: actions/upload-artifact@v4
         with:
           name: web
