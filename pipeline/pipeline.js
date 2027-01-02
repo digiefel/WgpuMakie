@@ -562,7 +562,7 @@ map.addEventListener('touchend', e => {
   if (e.touches.length < 2) apart = 0
 })
 if (D.commit) {
-  $('commit').textContent = D.commit.slice(0, 7)
+  $('commit').textContent = 'drawn with commit ' + D.commit.slice(0, 7)
   $('commit').href = 'https://github.com/digiefel/WgpuMakie/tree/' + D.commit
 }
 draw()
