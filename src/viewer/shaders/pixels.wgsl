@@ -116,7 +116,7 @@ fn cell_side() -> i32 {
   let radii = radii_of();
   let radius = min(radii.x, radii.y);
   // A cell of n x n pixels is covered whole if the centers of its pixels are, which lie at most (n - 0.5) * sqrt(2) from the center of the marker.
-  return select(select(2, 4, radius >= 4.96), 8, radius >= 10.61);
+  return select(select(select(1, 2, radius >= 2.13), 4, radius >= 4.96), 8, radius >= 10.61);
 }
 fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
 fn index_in(place: vec2u, side: i32) -> u32 {
@@ -125,7 +125,9 @@ fn index_in(place: vec2u, side: i32) -> u32 {
   return by_blocks(place, width);
 }
 fn cell_index(cell: vec2i, side: i32) -> u32 { return index_in(vec2u(cell + i32(MARGIN) / side), side); }
-fn index_of_tile(tile: vec2i, side: i32) -> u32 { let place = vec2u(tile + i32(MARGIN) / side); return pixel_count() / 2 + place.y * (grid_size().x / u32(side)) + place.x; }
+fn index_of_tile(tile: vec2i, side: i32) -> u32 { let place = vec2u(tile + i32(MARGIN) / side); return tiles_start() + place.y * (grid_size().x / u32(side)) + place.x; }
+// Cells of one pixel take the first half whole. They need no pixels of the centers, which would say the same.
+fn tiles_start() -> u32 { return select(pixel_count() / 2, pixel_count(), cell_side() == 1); }
 fn is_in_scene(place: vec2f) -> bool { return all(place >= vec2f(0)) && all(place < scene.size); }
 //#end
 //#end
@@ -164,9 +166,9 @@ fn start_tiles(box: Box) {
   let center = pixel_count() + index_of(vec2i(floor(box.middle)));
   //#if DOWN
   start_tiles(box);
-  if (is_in_scene(box.middle) && atomicLoad(&pixels[center]) < own) { atomicMax(&pixels[center], own); }
+  if (cell_side() > 1 && is_in_scene(box.middle) && atomicLoad(&pixels[center]) < own) { atomicMax(&pixels[center], own); }
   //#else
-  if (is_in_scene(box.middle) && atomicLoad(&pixels[center]) > own) { return; }
+  if (cell_side() > 1 && is_in_scene(box.middle) && atomicLoad(&pixels[center]) > own) { return; }
   let side = cell_side();
   //#if SECOND
   // The tiles say at once that most hidden markers are hidden.
@@ -417,7 +419,7 @@ fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
   let cells = TILE / u32(cell_side());
   let wides = TILE / u32(tile_side());
   for (var x = 0u; x < cells && local < cells; x++) { pixels[index_in(vec2u(cells * tile.x + x, cells * tile.y + local), cell_side())] = 0; }
-  for (var x = 0u; x < wides && local < wides; x++) { pixels[pixel_count() / 2 + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
+  for (var x = 0u; x < wides && local < wides; x++) { pixels[tiles_start() + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
   //#end
   //#end
   for (var i = start; i < start + TILE; i++) {

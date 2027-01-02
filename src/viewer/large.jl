@@ -245,7 +245,7 @@ end
 @noinline function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     if is_shaped(core, scene, plot)
         ## Wide enough to cover a cell of 2 x 2 pixels wherever it lies.
-        return minimum(sides_of(core, scene, plot)) * value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.filled) < 4.26 ? SHAPED_AS_PIXELS : COVERED_AS_PIXELS
+        return minimum(sides_of(core, scene, plot)) * value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.filled) < 0 ? SHAPED_AS_PIXELS : COVERED_AS_PIXELS
     end
     is_fast_pixel(plot) && features_of(core, plot, ALL_PIECES) & SOLID != 0 || return ALL_PIECES
     count = count_pieces(core, plot)
