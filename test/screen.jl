@@ -590,6 +590,29 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(screen)
     end
 
+    @testset "A transition runs at the speed of a video, $when" for (when, shows) in [("without a window", false), ("while a window shows the figure", true)]
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; camera = campixel!)
+        dot = scatter!(scene, [Point2f(20, 50)]; color = :red, marker = :rect, markersize = 10)
+        screen = shows ? display(Screen(), fig) : nothing
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        function place_in_frame()
+            row = Makie.colorbuffer(video.screen, Makie.GLNative)[:, 50]
+            recordframe!(video)
+            return sum(findall(is_red, row)) / count(is_red, row) - 0.5
+        end
+        @test place_in_frame() ≈ 20 atol = 1
+        WgpuMakie.play!(() -> dot[1] = [Point2f(80, 50)], fig; duration = 0.3)
+        ## However long a frame takes.
+        sleep(0.4)
+        @test [place_in_frame() for _ in 1:5] ≈ [20, 40, 60, 80, 80] atol = 2
+        ## Another video of the same figure starts at 0 again.
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        WgpuMakie.play!(() -> dot[1] = [Point2f(20, 50)], fig; duration = 0.2)
+        @test [place_in_frame() for _ in 1:3] ≈ [80, 50, 20] atol = 2
+        shows && close(screen)
+    end
+
     @testset "The next figure shows at once $when" for (when, transition, wait, axes, less_motion) in [
             ("by default", nothing, 0.15, 1, 0), ("while the user goes through many", 60, 0.15, 1, 0),
             ("if it has other axes", 0.1, 0.15, 2, 0), ("in a browser whose user wants less motion", 0.1, 0.15, 1, 1),

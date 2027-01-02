@@ -105,6 +105,16 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
         @test pictures[1] == pictures[2] == picture_of(dots(after((; positions = points, velocity), fill(drift, 15)...).positions)[1])
     end
 
+    @testset "It runs at its rate in a video" begin
+        fig, plot = dots(points)
+        animate(fig, plot, drift; parameters = (; velocity), rate = 10)
+        video = VideoStream(fig; framerate = 5, px_per_unit = 1)
+        foreach(_ -> recordframe!(video), 1:3)
+        ## The fourth frame, 0.6 s after the start.
+        now = after((; positions = points, velocity), fill(drift, 6)...)
+        @test Makie.colorbuffer(video.screen, Makie.GLNative) == Makie.colorbuffer(dots(now.positions)[1], Makie.GLNative; px_per_unit = 1)
+    end
+
     @testset "The graphics card computes the first values" begin
         fig, plot = dots(points)
         animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity))
