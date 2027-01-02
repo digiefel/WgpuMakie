@@ -331,8 +331,8 @@ fn keep_edges(out: ptr<function, Painted>, edges: f32) {
 fn add_edges(out: ptr<function, Painted>, near: vec3f) {
   let near_x = dpdx(near);
   let near_y = dpdy(near);
-  // Beside a triangle thinner than three pixels lie others, and the outline of the mesh can be a side of those. So its sides don't tell where the outline is.
-  if (any(near_x * near_x + near_y * near_y > vec3f(1.0 / 9))) { return; }
+  // The pixels around one in a triangle thinner than a pixel belong to other triangles, so its sides say nothing about them.
+  if (any(near_x * near_x + near_y * near_y > vec3f(1))) { return; }
   keep_edges(out, edges_of_triangle(near, near_x, near_y));
 }
 //#end

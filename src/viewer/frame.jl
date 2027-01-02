@@ -554,7 +554,11 @@ function update!(core::At{Core}, plot::At{Plot})
     if kind.roles.hard_edges > 0
         ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. A line finds its share once
         ## for the whole pixel: an opaque one gives that many samples its color, and one that something shows through mixes its color.
+<<<<<<< HEAD
         is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.blends_edges)
+=======
+        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.saves_edges)
+>>>>>>> claude/faster-msaa
         set_value!(plot, kind.roles.hard_edges, 1, Float32(is_hard))
     end
     plot.changed || return nothing
