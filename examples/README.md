@@ -13,7 +13,7 @@ Each script shows one `WgpuMakie` feature in an interactive viewer window, excep
 - `07_transparency_3d.jl`: The README 3D transparency figure: a trefoil knot inside a toroidal glass shell and three interleaved Borromean rings, depth-sorted on the GPU.
 - `08_fluid.jl`: A fluid that carries a million particles, computed on the graphics card by functions written in Julia.
 - `09_blob.jl`: A scatter plot of a million points that turns into a ball of thick fluid, which holds together without gravity and moves by itself.
-- `10_trefoil.jl`: The animation at the top of the README, with 144,000 markers that Julia computes for each frame. `record` saves it as `trefoil.mp4`.
+- `10_trefoil.jl`: The animation at the top of the README with simpler captions, and 144,000 markers that Julia computes for each frame. `record` saves it as `trefoil.mp4`.
 
 ## Running
 

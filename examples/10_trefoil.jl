@@ -1,4 +1,4 @@
-# The animation at the top of the README: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z
+# The animation at the top of the README, with simpler captions: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z
 # over x, then the knot itself. Its 24 strands become small knots, then the rings of a tunnel, and then the name WgpuMakie.
 #
 # The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. Julia computes the 144,000 markers
